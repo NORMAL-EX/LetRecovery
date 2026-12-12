@@ -16,6 +16,82 @@ English | [简体中文](README.md)
 
 ---
 
+<!-- LR-NOTICE:BEGIN (managed by update-readme.ps1; re-running replaces this whole block) -->
+
+> [!CAUTION]
+> ### 🚨 Security warning: an impostor is distributing malware under this project's name
+>
+> The GitHub organization `letrecovery` and its repository `github.com/letrecovery/LetRecovery` are **fake and have nothing to do with this project**. The `LetRecovery_x64.exe` offered in that repository's Releases was confirmed by static analysis to be a **trojan downloader**: it weakens Windows Defender, opens ports in the firewall, downloads and runs other programs, and specifically checks for the Ledger cryptocurrency wallet. **Do not download it. If you already have, delete it.**
+>
+> The only official channels for LetRecovery are this repository, **[github.com/NORMAL-EX/LetRecovery](https://github.com/NORMAL-EX/LetRecovery)** (downloads under [Releases](https://github.com/NORMAL-EX/LetRecovery/releases)), and the website **[letrecovery.net](https://letrecovery.net)**.
+>
+> If you have already run the fake program, expand the section below and follow the steps as soon as possible.
+
+<details>
+<summary><b>What happened · How to tell real from fake · What to do if you ran it (click to expand)</b></summary>
+
+#### What happened
+
+In December 2026 we found that someone had registered the GitHub organization `letrecovery`, created a repository with the same name as this project, and published a trojanized program in its Releases. We have reported it to GitHub. The findings below come from static analysis and deobfuscation of the sample (the sample was not executed):
+
+- The archive contains a single `LetRecovery_x64.exe` (about 89 MB). Its file properties show the product name **Helios Framework** and the original file name **HeliosFramework.exe**; it has nothing to do with this project's source code.
+- It rebuilds an obfuscated PowerShell script, runs it in a hidden window, and requests administrator rights.
+- The script adds `C:\Users`, `C:\Windows`, temporary folders and other paths to the Defender exclusions, and turns off cloud protection, behavior monitoring and other protections.
+- It allows inbound TCP ports **57001, 57002 and 56001** through the firewall.
+- It includes anti-sandbox checks, fetches remote configuration from Pastebin, snippet.host and hkdk.events, then downloads, extracts and runs a second-stage program.
+- It checks whether `%APPDATA%\Ledger Live` exists and chooses a different payload depending on the result.
+
+We have not obtained a sample of the second-stage program, so the real impact may be worse. Treat any computer that ran it as compromised.
+
+#### How to tell real from fake
+
+- **Check the source.** Genuine builds are published only in this repository's Releases and on the official website. The impostor may come back under another name after being taken down, so before downloading make sure the address is `github.com/NORMAL-EX/LetRecovery`.
+- **Check the files.** Official Releases ship `LetRecovery.7z` and `LetRecovery-Setup-x64.exe`; the main program is `LetRecovery.exe`, and Right-click → Properties → Details shows the product name **LetRecovery**. Anything that shows Helios Framework or HeliosFramework.exe is fake.
+- **An administrator prompt proves nothing.** A reinstallation tool needs administrator rights anyway. The genuine LetRecovery only touches Defender when you explicitly select "Remove Defender and Windows Security" in the advanced options, and then only on the **target system being installed**. It never adds Defender exclusions or opens inbound ports on your current system, and never fetches configuration from services like Pastebin.
+
+#### What to do if you ran it
+
+1. **Disconnect from the network right away**, and do not sign in to any account on that computer until you are done.
+2. **Restore Defender.** Open Windows Security → Virus & threat protection → Manage settings and turn real-time protection, cloud-delivered protection and Tamper Protection back on. Under Exclusions, remove every entry you did not add yourself (especially `C:\Users`, `C:\Windows` and temp folders). You can also list them in an elevated PowerShell with `Get-MpPreference | Select-Object Exclusion*`.
+3. **Delete the firewall rules.** In an elevated PowerShell, run the command below to list the rules that allow these three ports. After checking the output, append `| Remove-NetFirewallRule` to the command and run it again to delete them.
+   ```powershell
+   Get-NetFirewallPortFilter | Where-Object { $_.LocalPort -match '^(57001|57002|56001)$' } | Get-NetFirewallRule
+   ```
+4. **Scan the whole system.** Once protection is back, run a Microsoft Defender Offline scan or a full scan with another trusted antivirus. Because the second stage is unknown, **the safest option is to back up your data and do a clean reinstall of Windows**.
+5. **Change your passwords** for important accounts (email, payment, gaming, GitHub, etc.) from another, clean device, and turn on two-factor authentication.
+6. **Crypto wallets:** Ledger will never ask you to type your 24-word recovery phrase on a computer or phone. If you ever entered it on that computer, or your wallet app showed anything unusual, assume the phrase is compromised: create a new wallet with a new recovery phrase and move your assets immediately.
+
+If you find other fake repositories or websites, please tell us in [Issues](https://github.com/NORMAL-EX/LetRecovery/issues), or report them to GitHub directly ([how to report](https://docs.github.com/en/communities/maintaining-your-safety-on-github/reporting-abuse-or-spam)).
+
+</details>
+
+> [!NOTE]
+> ### 📢 About future updates
+>
+> This repository may **go a long time without updates**. The project is not abandoned: we are preparing a major release, **LetRecovery (Next)**:
+>
+> - **A brand-new Fluent interface**, rebuilt on our own Rust UI library and nearly 1:1 with WinUI 3 (Fluent 2);
+> - **The same compatibility**: still supports Windows 7 – 11 and runs in WinPE;
+> - **A license change**: Next will be licensed under **Apache License 2.0 with additional terms** (the LICENSE shipped with the new version governs). Versions already released remain licensed under their original terms (PolyForm Noncommercial 1.0.0 and the [User Terms](USER_TERMS.md)).
+>
+> Next will be announced in this repository when it is officially released. Until then, do not trust downloads elsewhere that claim to be "LetRecovery Next", a "new version" or a "beta".
+
+<details open>
+<summary><b>🖼️ Sneak peek: the LetRecovery (Next) interface (screenshots of an internal test build; the final release may differ)</b></summary>
+<br>
+<p align="center">
+  <img src="docs/images/next/home.png" width="49%" alt="LetRecovery (Next) Home">
+  <img src="docs/images/next/install.png" width="49%" alt="LetRecovery (Next) System Install">
+</p>
+<p align="center">
+  <img src="docs/images/next/toolbox.png" width="49%" alt="LetRecovery (Next) Toolbox">
+  <img src="docs/images/next/about.png" width="49%" alt="LetRecovery (Next) About">
+</p>
+
+</details>
+
+<!-- LR-NOTICE:END -->
+
 > 💡 **LetRecovery is source-available and free to use within the PolyForm Noncommercial 1.0.0 terms.** This is not an OSI-approved open-source license, and commercial use is prohibited. Obtain releases only from the official channels below.
 
 > ⚠️ **Using this project in any manner that violates the [User Terms](USER_TERMS.md) is strictly prohibited.** The author reserves the right to pursue legal remedies for infringement, unauthorized distribution, unauthorized commercial customization, and other violations. Subject to applicable law and licenses already granted, the author also reserves the right to change the licensing of future versions or cease publishing their source code at any time.

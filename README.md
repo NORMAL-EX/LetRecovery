@@ -16,6 +16,82 @@
 
 ---
 
+<!-- LR-NOTICE:BEGIN (managed by update-readme.ps1; re-running replaces this whole block) -->
+
+> [!CAUTION]
+> ### 🚨 安全警告：有人仿冒本项目分发木马
+>
+> GitHub 组织 `letrecovery` 及其仓库 `github.com/letrecovery/LetRecovery` **是仿冒的，与本项目没有任何关系**。该仓库 Releases 中提供的 `LetRecovery_x64.exe` 经静态分析确认是**木马下载器**：会削弱 Windows Defender 防护、在防火墙中放行端口、下载并运行其他程序，还会专门检测 Ledger 加密货币钱包。**请勿下载；已经下载的请直接删除。**
+>
+> LetRecovery 的官方渠道只有本仓库 **[github.com/NORMAL-EX/LetRecovery](https://github.com/NORMAL-EX/LetRecovery)**（下载请到 [Releases](https://github.com/NORMAL-EX/LetRecovery/releases)）和官网 **[letrecovery.net](https://letrecovery.net)**。
+>
+> 如果你已经运行过仿冒程序，请展开下方说明，尽快按步骤处理。
+
+<details>
+<summary><b>事件详情 · 如何辨别真假 · 已经运行过怎么办（点击展开）</b></summary>
+
+#### 发生了什么
+
+2026 年 12 月，我们发现有人注册了 GitHub 组织 `letrecovery`，建立了与本项目同名的仓库，并在其 Releases 中发布植入恶意代码的程序。我们已向 GitHub 举报。以下结论来自对样本的静态分析和反混淆（样本未被实际运行）：
+
+- 压缩包里只有一个 `LetRecovery_x64.exe`（约 89 MB），文件属性中的产品名称为 **Helios Framework**、原始文件名为 **HeliosFramework.exe**，与本项目源码无关；
+- 程序会还原经过混淆的 PowerShell 脚本，以隐藏窗口运行，并请求管理员权限；
+- 脚本会把 `C:\Users`、`C:\Windows`、临时目录等加入 Defender 排除项，并关闭云保护、行为监控等多项防护；
+- 在防火墙中放行 TCP 入站端口 **57001、57002、56001**；
+- 带有反沙箱检测，会从 Pastebin、snippet.host、hkdk.events 获取远程配置，再下载、解压并运行第二阶段程序；
+- 会检查 `%APPDATA%\Ledger Live` 是否存在，并据此选择不同的载荷。
+
+第二阶段程序尚未取得样本，实际危害可能更大。运行过的电脑请按“已被入侵”处理。
+
+#### 如何辨别真假
+
+- **认准来源**：正版只在本仓库 Releases 和官网发布。仿冒仓库被删除后可能换个名字卷土重来，下载前请确认地址是 `github.com/NORMAL-EX/LetRecovery`。
+- **核对文件**：正版 Releases 提供的是 `LetRecovery.7z` 和 `LetRecovery-Setup-x64.exe`，主程序为 `LetRecovery.exe`，右键 → 属性 → 详细信息中的产品名称是 **LetRecovery**。显示 Helios Framework 或 HeliosFramework.exe 的一定是假的。
+- **弹出管理员权限提示说明不了真假**：重装工具本来就需要管理员权限。正版只有在你于高级选项中主动勾选「移除 Defender 与 Windows 安全中心」时，才会处理**被安装的目标系统**；不会给当前系统添加 Defender 排除项、放行入站端口，也不会从 Pastebin 这类服务获取配置。
+
+#### 已经运行过怎么办
+
+1. **立即断网**，处理完之前不要在这台电脑上登录任何账号。
+2. **恢复 Defender**：打开「Windows 安全中心 → 病毒和威胁防护 → 管理设置」，重新打开实时保护、云提供的保护和篡改防护；在「排除项」中删除所有不是你自己添加的条目（尤其是 `C:\Users`、`C:\Windows`、临时目录）。也可以在管理员 PowerShell 中运行 `Get-MpPreference | Select-Object Exclusion*` 查看。
+3. **删除防火墙规则**：在管理员 PowerShell 中运行下面的命令，列出放行这三个端口的规则；确认无误后，在命令末尾加上 `| Remove-NetFirewallRule` 再运行一次即可删除。
+   ```powershell
+   Get-NetFirewallPortFilter | Where-Object { $_.LocalPort -match '^(57001|57002|56001)$' } | Get-NetFirewallRule
+   ```
+4. **全盘查杀**：恢复防护后运行一次「Microsoft Defender 脱机版扫描」，或用其他可信的杀毒软件全盘扫描。由于第二阶段程序未知，**最稳妥的做法是备份数据后格式化重装系统**。
+5. **修改密码**：在另一台干净的设备上修改重要账号（邮箱、QQ / 微信、支付、游戏、GitHub 等）的密码，并开启两步验证。
+6. **加密货币钱包**：Ledger 官方永远不会让你在电脑或手机上输入 24 个助记词。如果你曾在这台电脑上输入过助记词，或钱包软件出现过异常提示，请视为助记词已泄露，立即创建新钱包（新助记词）并转移资产。
+
+发现其他仿冒仓库或网站，欢迎在 [Issues](https://github.com/NORMAL-EX/LetRecovery/issues) 告诉我们，也可以直接向 GitHub 举报（[举报方法](https://docs.github.com/en/communities/maintaining-your-safety-on-github/reporting-abuse-or-spam)）。
+
+</details>
+
+> [!NOTE]
+> ### 📢 关于后续更新
+>
+> 接下来本仓库可能会**很长一段时间没有更新**。项目没有停更，我们正在准备一次大版本更新 **LetRecovery (Next)**：
+>
+> - **全新 Fluent 界面**：基于我们自研的 Rust 界面库重写，与 WinUI 3（Fluent 2）几乎 1:1 一致；
+> - **兼容性不打折**：依然支持 Windows 7 – 11，并可在 WinPE 中运行；
+> - **许可证变更**：Next 将改用 **Apache License 2.0 及附加条款**（以新版本附带的 LICENSE 为准）。已发布的版本仍按原有许可证（PolyForm Noncommercial 1.0.0 及[用户协议](USER_TERMS.md)）授权。
+>
+> Next 正式发布后会在本仓库公布。在此之前，在其他地方看到以「LetRecovery Next / 新版 / 内测版」为名提供的下载，请不要轻信。
+
+<details open>
+<summary><b>🖼️ 抢先看：LetRecovery (Next) 界面预览（内部测试版截图，正式版可能会有调整）</b></summary>
+<br>
+<p align="center">
+  <img src="docs/images/next/home.png" width="49%" alt="LetRecovery (Next) 主页">
+  <img src="docs/images/next/install.png" width="49%" alt="LetRecovery (Next) 系统安装">
+</p>
+<p align="center">
+  <img src="docs/images/next/toolbox.png" width="49%" alt="LetRecovery (Next) 工具箱">
+  <img src="docs/images/next/about.png" width="49%" alt="LetRecovery (Next) 关于">
+</p>
+
+</details>
+
+<!-- LR-NOTICE:END -->
+
 > 💡 **LetRecovery 在 PolyForm Noncommercial 1.0.0 许可范围内免费使用并公开源代码。** 该许可证不是 OSI 认可的传统开源许可证，禁止商业用途。请仅从本页下方的官方渠道获取。
 
 > ⚠️ **严禁将本项目用于任何违反[用户协议](USER_TERMS.md)的行为。** 对侵权、违规分发、未经授权的商业定制及其他违约使用，作者保留依法追究责任的权利；作者同时保留在适用法律及既有许可约束允许的范围内，随时调整后续版本授权方式或停止公开后续版本源代码的权利。
