@@ -19,9 +19,11 @@ English | [简体中文](README.md)
 <!-- LR-NOTICE:BEGIN (managed by update-readme.ps1; re-running replaces this whole block) -->
 
 > [!CAUTION]
-> ### 🚨 Security warning: an impostor is distributing malware under this project's name
+> ### 🚨 Security warning: malware distributed via an impostor repository (impostor repo taken down)
 >
-> The GitHub organization `letrecovery` and its repository `github.com/letrecovery/LetRecovery` are **fake and have nothing to do with this project**. The `LetRecovery_x64.exe` offered in that repository's Releases was confirmed by static analysis to be a **trojan downloader**: it weakens Windows Defender, opens ports in the firewall, downloads and runs other programs, and specifically checks for the Ledger cryptocurrency wallet. **Do not download it. If you already have, delete it.**
+> **Update (2026-12-25):** Following our report to GitHub on **December 12, 2026**, the impostor GitHub organization `letrecovery` and its repository `github.com/letrecovery/LetRecovery` **were taken down on December 13, 2026**. However, the impostor may return under a different name, and any files already downloaded or executed remain dangerous.
+>
+> That repository had nothing to do with this project. The `LetRecovery_x64.exe` offered in its Releases was confirmed by static analysis to be a **trojan downloader**: it weakens Windows Defender, opens ports in the firewall, downloads and runs other programs, and specifically checks for the Ledger cryptocurrency wallet. **If you previously downloaded it, delete it immediately and do not run it.**
 >
 > The only official channels for LetRecovery are this repository, **[github.com/NORMAL-EX/LetRecovery](https://github.com/NORMAL-EX/LetRecovery)** (downloads under [Releases](https://github.com/NORMAL-EX/LetRecovery/releases)), and the website **[letrecovery.net](https://letrecovery.net)**.
 >
@@ -32,7 +34,7 @@ English | [简体中文](README.md)
 
 #### What happened
 
-In December 2026 we found that someone had registered the GitHub organization `letrecovery`, created a repository with the same name as this project, and published a trojanized program in its Releases. We have reported it to GitHub. The findings below come from static analysis and deobfuscation of the sample (the sample was not executed):
+In December 2026 we found that someone had registered the GitHub organization `letrecovery`, created a repository with the same name as this project, and published a trojanized program in its Releases. We reported it to GitHub on December 12, 2026, and the impostor organization and repository were taken down on December 13, 2026. The findings below come from static analysis and deobfuscation of the sample (the sample was not executed):
 
 - The archive contains a single `LetRecovery_x64.exe` (about 89 MB). Its file properties show the product name **Helios Framework** and the original file name **HeliosFramework.exe**; it has nothing to do with this project's source code.
 - It rebuilds an obfuscated PowerShell script, runs it in a hidden window, and requests administrator rights.

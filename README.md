@@ -19,20 +19,22 @@
 <!-- LR-NOTICE:BEGIN (managed by update-readme.ps1; re-running replaces this whole block) -->
 
 > [!CAUTION]
-> ### 🚨 安全警告：有人仿冒本项目分发木马
+> ### 🚨 安全警告：仿冒仓库分发木马事件（仿冒仓库已下架）
 >
-> GitHub 组织 `letrecovery` 及其仓库 `github.com/letrecovery/LetRecovery` **是仿冒的，与本项目没有任何关系**。该仓库 Releases 中提供的 `LetRecovery_x64.exe` 经静态分析确认是**木马下载器**：会削弱 Windows Defender 防护、在防火墙中放行端口、下载并运行其他程序，还会专门检测 Ledger 加密货币钱包。**请勿下载；已经下载的请直接删除。**
+> **最新进展（2026-12-25）：** 此前仿冒本项目的 GitHub 组织 `letrecovery` 及其仓库 `github.com/letrecovery/LetRecovery` 经我们于 **12 月 12 日**向 GitHub 举报后，**已于 12 月 13 日被下架**。但仿冒者仍可能更换名称卷土重来，且此前已下载或运行过相关文件仍存在风险。
+>
+> 该仿冒仓库与本项目没有任何关系，其 Releases 中提供的 `LetRecovery_x64.exe` 经静态分析确认是**木马下载器**：会削弱 Windows Defender 防护、在防火墙中放行端口、下载并运行其他程序，还会专门检测 Ledger 加密货币钱包。**如果此前已下载，请直接删除；切勿运行。**
 >
 > LetRecovery 的官方渠道只有本仓库 **[github.com/NORMAL-EX/LetRecovery](https://github.com/NORMAL-EX/LetRecovery)**（下载请到 [Releases](https://github.com/NORMAL-EX/LetRecovery/releases)）和官网 **[letrecovery.net](https://letrecovery.net)**。
 >
-> 如果你已经运行过仿冒程序，请展开下方说明，尽快按步骤处理。
+> 如果你此前已经运行过仿冒程序，请展开下方说明，尽快按步骤处理。
 
 <details>
 <summary><b>事件详情 · 如何辨别真假 · 已经运行过怎么办（点击展开）</b></summary>
 
 #### 发生了什么
 
-2026 年 12 月，我们发现有人注册了 GitHub 组织 `letrecovery`，建立了与本项目同名的仓库，并在其 Releases 中发布植入恶意代码的程序。我们已向 GitHub 举报。以下结论来自对样本的静态分析和反混淆（样本未被实际运行）：
+2026 年 12 月，我们发现有人注册了 GitHub 组织 `letrecovery`，建立了与本项目同名的仓库，并在其 Releases 中发布植入恶意代码的程序。我们已于 12 月 12 日向 GitHub 举报，该仿冒组织及仓库已于 12 月 13 日被 GitHub 下架。以下结论来自对样本的静态分析和反混淆（样本未被实际运行）：
 
 - 压缩包里只有一个 `LetRecovery_x64.exe`（约 89 MB），文件属性中的产品名称为 **Helios Framework**、原始文件名为 **HeliosFramework.exe**，与本项目源码无关；
 - 程序会还原经过混淆的 PowerShell 脚本，以隐藏窗口运行，并请求管理员权限；
