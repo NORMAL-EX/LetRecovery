@@ -1048,6 +1048,14 @@ struct VerifiedStagedImageReceipt {
     identity: lr_core::install_source_lock::LockedSourceArtifactIdentity,
 }
 
+fn dual_boot_error(code: &'static str, error: anyhow::Error) -> InstallBackendError {
+    if let Some(capacity) = error.downcast_ref::<super::disk::DualBootSourceTooSmall>() {
+        InstallBackendError::new("dual_boot_source_too_small", capacity.to_string())
+    } else {
+        ProductionInstallBackend::error(code, error)
+    }
+}
+
 /// Add the optional persistent data/staging volume to a UI-built dual-boot request. The normal
 /// Windows transaction performs one Shrink for the combined Windows + data minimum and replaces
 /// these requested offsets with the provider's actual readback before publishing the handoff.
@@ -1073,22 +1081,14 @@ fn dual_boot_plan_with_staging(
         }
         return Ok(plan.clone());
     }
-    let combined = plan
-        .target_length_bytes
-        .checked_add(staging_required_bytes)
-        .ok_or_else(|| {
-            InstallBackendError::new(
-                "dual_boot_combined_size_overflow",
-                "dual-boot Windows and staging sizes overflow u64",
-            )
-        })?;
-    if combined >= plan.source_length_before_bytes {
-        return Err(InstallBackendError::new(
-            "dual_boot_source_too_small",
-            "dual-boot Windows and staging volumes would consume the complete source volume",
-        ));
-    }
-    let source_length_after_bytes = plan.source_length_before_bytes - combined;
+    let budget = super::disk::dual_boot_shrink_request(
+        plan.source_length_before_bytes,
+        plan.target_length_bytes,
+        staging_required_bytes,
+        None,
+    )
+    .map_err(|error| dual_boot_error("dual_boot_combined_size_overflow", error))?;
+    let source_length_after_bytes = plan.source_length_before_bytes - budget.partition_bytes;
     let target_offset_bytes = plan
         .source_offset_bytes
         .checked_add(source_length_after_bytes)
@@ -2899,7 +2899,7 @@ impl ProductionInstallBackend {
         {
             let plan = dual_boot_plan_with_staging(plan, required_bytes)?;
             let transaction = DiskManager::prepare_dual_boot_target(&plan)
-                .map_err(|error| Self::error("prepare_dual_boot_staging", error))?;
+                .map_err(|error| dual_boot_error("prepare_dual_boot_staging", error))?;
             let data_partition = transaction.data_partition().ok_or_else(|| {
                 InstallBackendError::new(
                     "dual_boot_staging_missing",
@@ -5348,7 +5348,7 @@ impl ProductionInstallBackend {
                 transaction.target_partition()
             } else {
                 let transaction = super::disk::DiskManager::prepare_dual_boot_target(plan)
-                    .map_err(|error| Self::error("prepare_dual_boot_target", error))?;
+                    .map_err(|error| dual_boot_error("prepare_dual_boot_target", error))?;
                 let target = transaction.target_partition();
                 prepared_dual_boot_plan = Some(transaction.plan().clone());
                 self.dual_boot_transaction = Some(transaction);
@@ -7606,6 +7606,48 @@ mod tests {
             Some(combined.target_offset_bytes + windows_length)
         );
         lr_core::custom_install::validate_dual_boot_plan(&combined).unwrap();
+
+        let staging_at_limit = source_length - windows_length - 2 * lr_core::custom_install::MIB;
+        let error = dual_boot_plan_with_staging(&request, staging_at_limit).unwrap_err();
+        assert_eq!(error.code, "dual_boot_source_too_small");
+        let failure = crate::core::native_install_executor::InstallExecutionError::Backend {
+            phase: InstallExecutionPhase::SelectDataPartition,
+            source: error,
+        };
+        assert!(failure.user_message().contains("512000"));
+        assert_eq!(
+            dual_boot_plan_with_staging(&combined, staging).unwrap(),
+            combined
+        );
+    }
+
+    #[test]
+    fn dual_boot_only_exposes_capacity_details_to_the_user() {
+        use crate::core::native_install_executor::InstallExecutionError;
+
+        let error = crate::core::disk::dual_boot_shrink_request(
+            107_375_230_976,
+            100 * lr_core::custom_install::GIB,
+            0,
+            Some(512),
+        )
+        .unwrap_err();
+        let message = error.to_string();
+        let capacity = InstallExecutionError::Backend {
+            phase: InstallExecutionPhase::WritePeInstallConfig,
+            source: dual_boot_error("prepare_dual_boot_target", error),
+        };
+        assert_eq!(capacity.user_message(), message);
+
+        let provider = InstallExecutionError::Backend {
+            phase: InstallExecutionPhase::WritePeInstallConfig,
+            source: dual_boot_error(
+                "prepare_dual_boot_target",
+                anyhow::anyhow!("private-detail"),
+            ),
+        };
+        assert!(!provider.user_message().contains("private-detail"));
+        assert!(provider.to_string().contains("private-detail"));
     }
 
     #[test]

@@ -270,16 +270,12 @@ pub fn build_dual_boot_request(
     // image-derived/provider-facing byte counts; the VDS provider chooses the actual geometry.
     let windows_bytes = requested_windows_bytes;
     let data_bytes = optional_data_bytes;
-    let total = windows_bytes
-        .checked_add(data_bytes)
-        .context("双系统分区总大小溢出")?;
     // QueryMaxReclaimableBytes is advisory, not a write-capability contract. The normal-Windows
     // preparation transaction executes the real VDS Shrink before reboot and accepts the plan
     // only when the current extent readback proves at least this minimum was reclaimed.
-    if total >= source_length {
-        bail!("双系统分区会占用整个源卷");
-    }
-    let current_source_length = source_length - total;
+    let budget =
+        super::disk::dual_boot_shrink_request(source_length, windows_bytes, data_bytes, None)?;
+    let current_source_length = source_length - budget.partition_bytes;
     let target_offset = source_offset
         .checked_add(current_source_length)
         .context("双系统目标偏移溢出")?;
@@ -443,9 +439,8 @@ mod tests {
         assert_eq!(plan.windows_partition_bytes, image_bytes);
     }
 
-    #[test]
-    fn dual_boot_query_estimate_is_not_a_pre_shrink_failure_gate() {
-        let source = Partition {
+    fn dual_boot_source() -> Partition {
+        Partition {
             letter: "C:".to_owned(),
             total_size_mb: 256 * 1024,
             free_size_mb: 128 * 1024,
@@ -464,35 +459,40 @@ mod tests {
             storage_media: lr_core::data_staging::StorageMedia::SolidState,
             stable_identity: None,
             bitlocker_status: crate::core::bitlocker::VolumeStatus::NotEncrypted,
-        };
+        }
+    }
+
+    #[test]
+    fn dual_boot_rejects_issue_32_before_confirmation() {
+        let mut source = dual_boot_source();
+        source.partition_style = super::super::disk::PartitionStyle::MBR;
+        source.partition_size_bytes = Some(107_375_230_976);
+        source.total_size_mb = 102_400;
+        source.free_size_mb = 59_572;
+        source.free_size_bytes = source.free_size_mb * lr_core::custom_install::MIB;
+
+        let error = build_dual_boot_request(&source, 100 * GIB, 0).unwrap_err();
+        assert!(error.to_string().contains("102402"));
+        assert!(error.to_string().contains("102401"));
+        assert!(build_dual_boot_request(&source, 40 * GIB, 0).is_ok());
+    }
+
+    #[test]
+    fn dual_boot_query_estimate_is_not_a_pre_shrink_failure_gate() {
+        let mut source = dual_boot_source();
         let requested = 80 * GIB + 4096;
-        let plan = build_dual_boot_request(&source, requested, 0).unwrap();
-        assert_eq!(plan.target_length_bytes, requested);
-        assert_eq!(plan.source_offset_bytes, 1024 * 1024 + 512);
+        for free_mb in [0, 59_572] {
+            source.free_size_mb = free_mb;
+            source.free_size_bytes = free_mb * lr_core::custom_install::MIB;
+            let plan = build_dual_boot_request(&source, requested, 0).unwrap();
+            assert_eq!(plan.target_length_bytes, requested);
+            assert_eq!(plan.source_offset_bytes, 1024 * 1024 + 512);
+        }
     }
 
     #[test]
     fn dual_boot_accepts_the_exact_twenty_gib_image_derived_default() {
-        let source = Partition {
-            letter: "C:".to_owned(),
-            total_size_mb: 256 * 1024,
-            free_size_mb: 128 * 1024,
-            free_size_bytes: 128 * GIB,
-            label: "OS".to_owned(),
-            is_system_partition: true,
-            has_windows: true,
-            partition_style: super::super::disk::PartitionStyle::GPT,
-            disk_number: Some(0),
-            partition_number: Some(3),
-            disk_size_bytes: Some(512 * GIB),
-            partition_offset_bytes: Some(1024 * 1024 + 512),
-            partition_size_bytes: Some(256 * GIB + 4096),
-            partition_kind: Some(lr_core::windows_storage::PartitionKind::BasicData),
-            install_target_eligible: true,
-            storage_media: lr_core::data_staging::StorageMedia::SolidState,
-            stable_identity: None,
-            bitlocker_status: crate::core::bitlocker::VolumeStatus::NotEncrypted,
-        };
+        let source = dual_boot_source();
         let requirement = lr_core::custom_install::image_space_requirement(18 * GIB, 0);
         assert_eq!(requirement.windows_partition_bytes, 20 * GIB);
         let plan = build_dual_boot_request(&source, requirement.windows_partition_bytes, 0)

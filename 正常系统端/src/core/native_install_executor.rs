@@ -353,7 +353,9 @@ impl InstallExecutionError {
             ),
             // The capacity precheck already wrote a translated, actionable sentence (required size,
             // partition, available size); a generic phase message would hide it.
-            Self::Backend { source, .. } if source.code == "target_too_small" => {
+            Self::Backend { source, .. }
+                if matches!(source.code, "target_too_small" | "dual_boot_source_too_small") =>
+            {
                 source.detail.clone()
             }
             Self::Backend { phase, .. } => phase.user_failure_message(),

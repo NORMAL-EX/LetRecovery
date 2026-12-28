@@ -1,4 +1,9 @@
 {
   "schema_version": 1,
-  "entries": []
+  "entries": [
+    {
+      "zh-CN": "创建双系统时，如果所需缩减的空间（含预留和必要的暂存空间）达到或超过源分区总容量，程序会在缩卷前显示所需空间和源分区容量，提示减小新系统分区，而不是在安装后期报参数错误。",
+      "en-US": "Dual-boot setup now checks the full shrink request, including reserve and any required staging space. If it would consume the entire source partition or more, setup shows both sizes and asks you to reduce the new partition size before shrinking instead of failing later with an invalid parameter error."
+    }
+  ]
 }

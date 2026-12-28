@@ -2450,6 +2450,7 @@
         "我已备份，开始全盘重装": "J’ai sauvegardé mes données, lancer la réinstallation complète",
         "请输入有效的新系统分区大小（GB）。": "Saisissez une taille valide en Go pour la partition du nouveau système.",
         "新系统分区大小超出支持范围。": "La taille de la partition du nouveau système est hors de la plage prise en charge.",
+        "双系统需缩减 {} MiB（含预留），源分区共 {} MiB。请减小新系统分区大小。": "Le double démarrage nécessite {} Mio, réserve comprise. La partition source fait {} Mio au total. Réduisez la taille de la nouvelle partition.",
         "新系统分区至少需要 {:.1} GB（所选镜像展开大小加 2 GB）。": "La partition du nouveau système doit faire au moins {:.1} Go (taille déployée de l’image sélectionnée plus 2 Go).",
         "所选源分区没有可用盘符。": "La partition source sélectionnée n’a pas de lettre de lecteur utilisable.",
         "查询所选分区可缩小空间失败：{}": "Impossible de déterminer l’espace réductible de la partition sélectionnée : {}",

@@ -452,7 +452,9 @@ fn custom_install_plan_from_spec(
             }
             let plan =
                 super::custom_install_plan::build_dual_boot_request(target, requested_bytes, 0)
-                    .context("failed to build the explicit dual-boot shrink request")?;
+                    .map_err(|error| {
+                        anyhow!("cannot plan dual_boot_size_gib={size_gib}: {error:#}")
+                    })?;
             Ok(lr_core::custom_install::CustomInstallPlan::DualBoot(plan))
         }
     }
@@ -844,6 +846,22 @@ mod tests {
             stable_identity: None,
             bitlocker_status: VolumeStatus::NotEncrypted,
         }
+    }
+
+    #[test]
+    fn cli_dual_boot_reports_the_issue_32_shrink_budget() {
+        let spec: InstallSpec = serde_json::from_str(
+            r#"{"target_partition":"C:","install_mode":"dual_boot","dual_boot_size_gib":100,"image_path":"D:\\a.wim"}"#,
+        )
+        .unwrap();
+        let mut source = dual_boot_source_partition();
+        source.disk_size_bytes = Some(512 * lr_core::custom_install::GIB);
+        source.partition_size_bytes = Some(107_375_230_976);
+        source.total_size_mb = 102_400;
+        let image = lr_core::custom_install::image_space_requirement(9_884_254_235, 0);
+        let error = custom_install_plan_from_spec(&spec, &source, image).unwrap_err();
+        assert!(error.to_string().contains("102402"));
+        assert!(error.to_string().contains("102401"));
     }
 
     #[test]

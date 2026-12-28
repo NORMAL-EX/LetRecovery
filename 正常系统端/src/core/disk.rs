@@ -626,18 +626,45 @@ fn logical_sector_capacity_ceiling(bytes: u64, logical_sector_bytes: u32) -> Res
 /// remainder simply stays unallocated behind the new partitions.
 const DUAL_BOOT_ALIGNMENT_RESERVE_BYTES: u64 = 2 * 1024 * 1024;
 
-/// Provider Shrink request for a dual-boot plan: the confirmed Windows and data capacities plus
-/// the alignment reserve, rounded up to whole logical sectors.
-fn dual_boot_shrink_request(
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub(super) struct DualBootSourceTooSmall(String);
+
+#[derive(Debug)]
+pub(super) struct DualBootShrinkBudget {
+    pub(super) partition_bytes: u64,
+    shrink_bytes: u64,
+}
+
+pub(super) fn dual_boot_shrink_request(
+    source_length_bytes: u64,
     target_length_bytes: u64,
     data_length_bytes: u64,
-    logical_sector_bytes: u32,
-) -> Result<u64> {
-    let requested = target_length_bytes
+    logical_sector_bytes: Option<u32>,
+) -> Result<DualBootShrinkBudget> {
+    let partition_bytes = target_length_bytes
         .checked_add(data_length_bytes)
-        .and_then(|value| value.checked_add(DUAL_BOOT_ALIGNMENT_RESERVE_BYTES))
         .context("dual-boot requested size overflow")?;
-    logical_sector_capacity_ceiling(requested, logical_sector_bytes)
+    let minimum = partition_bytes
+        .checked_add(DUAL_BOOT_ALIGNMENT_RESERVE_BYTES)
+        .context("dual-boot alignment reserve overflow")?;
+    let shrink_bytes = match logical_sector_bytes {
+        Some(sector) => logical_sector_capacity_ceiling(minimum, sector)?,
+        None => minimum,
+    };
+    if shrink_bytes >= source_length_bytes {
+        let mib = |bytes: u64| format!("{:.2}", bytes as f64 / lr_core::custom_install::MIB as f64);
+        return Err(DualBootSourceTooSmall(tr!(
+            "双系统需缩减 {} MiB（含预留），源分区共 {} MiB。请减小新系统分区大小。",
+            mib(shrink_bytes),
+            mib(source_length_bytes)
+        ))
+        .into());
+    }
+    Ok(DualBootShrinkBudget {
+        partition_bytes,
+        shrink_bytes,
+    })
 }
 
 /// A VDS Shrink may already be committed when a later refresh or identity readback reports an
@@ -832,10 +859,6 @@ impl DiskManager {
         if source.offset_bytes != plan.source_offset_bytes {
             anyhow::bail!("dual-boot source volume no longer starts at the planned offset");
         }
-        let requested = plan
-            .target_length_bytes
-            .checked_add(plan.data_length_bytes)
-            .context("dual-boot requested size overflow")?;
         let records = lr_core::windows_storage::partitions(source.disk_number)
             .map_err(anyhow::Error::from)
             .context("read dual-boot disk layout")?;
@@ -916,17 +939,19 @@ impl DiskManager {
             lr_core::windows_storage::physical_disk_sector_geometry(source.disk_number)
                 .map_err(anyhow::Error::from)
                 .context("read dual-boot source disk sector geometry")?;
-        let shrink_request = dual_boot_shrink_request(
+        let budget = dual_boot_shrink_request(
+            source.extent_length_bytes,
             plan.target_length_bytes,
             plan.data_length_bytes,
-            sector_geometry.logical_sector_bytes,
+            Some(sector_geometry.logical_sector_bytes),
         )?;
+        let shrink_request = budget.shrink_bytes;
         log::info!(
             "dual-boot Shrink capacity plan: requested={} logical_sector={} provider_request={} overhead={} alignment_reserve={}",
-            requested,
+            budget.partition_bytes,
             sector_geometry.logical_sector_bytes,
             shrink_request,
-            shrink_request - requested,
+            shrink_request - budget.partition_bytes,
             DUAL_BOOT_ALIGNMENT_RESERVE_BYTES
         );
         let _provider_reported_reclaimed = match lr_core::windows_storage::shrink_volume_checked(
@@ -2468,9 +2493,14 @@ mod tests {
     fn dual_boot_shrink_reserves_room_for_provider_partition_alignment() {
         let mib = 1024 * 1024_u64;
         let target = 85_899_345_920_u64;
-        let shrink = dual_boot_shrink_request(target, 0, 512).unwrap();
+        let source = 120 * 1024 * mib + 512;
+        let shrink = dual_boot_shrink_request(source, target, 0, Some(512))
+            .unwrap()
+            .shrink_bytes;
         assert_eq!(shrink, target + 2 * mib);
-        let with_data = dual_boot_shrink_request(target, 7_493_212_301, 512).unwrap();
+        let with_data = dual_boot_shrink_request(source, target, 7_493_212_301, Some(512))
+            .unwrap()
+            .shrink_bytes;
         assert_eq!(with_data % 512, 0);
         assert!(with_data >= target + 7_493_212_301 + 2 * mib);
         // VMware NVMe evidence: the source volume ended off a MiB boundary and VDS moved the start
@@ -2481,6 +2511,29 @@ mod tests {
             let provider_start = tail_start.div_ceil(mib) * mib;
             assert!(provider_start + target <= source_end);
         }
+    }
+
+    #[test]
+    fn dual_boot_checks_the_final_sector_rounded_request_against_the_source() {
+        let target = 64 * lr_core::custom_install::GIB;
+        let source = target + 2 * lr_core::custom_install::MIB + 4096;
+        let planned = dual_boot_shrink_request(source, target, 1, None).unwrap();
+        assert_eq!(planned.partition_bytes, target + 1);
+        assert_eq!(planned.shrink_bytes, source - 4095);
+        let smaller_sector = dual_boot_shrink_request(source, target, 1, Some(512)).unwrap();
+        assert_eq!(smaller_sector.shrink_bytes, source - 3584);
+        let error = dual_boot_shrink_request(source, target, 1, Some(4096)).unwrap_err();
+        assert!(error.is::<super::DualBootSourceTooSmall>());
+        let larger_source = dual_boot_shrink_request(source + 4096, target, 1, Some(4096)).unwrap();
+        assert_eq!(larger_source.shrink_bytes, source);
+    }
+
+    #[test]
+    fn dual_boot_shrink_rejects_overflow_in_each_budget_component() {
+        let reserve = super::DUAL_BOOT_ALIGNMENT_RESERVE_BYTES;
+        assert!(dual_boot_shrink_request(u64::MAX, u64::MAX, 1, None).is_err());
+        assert!(dual_boot_shrink_request(u64::MAX, u64::MAX - reserve + 1, 0, None).is_err());
+        assert!(dual_boot_shrink_request(u64::MAX, u64::MAX - reserve - 1, 0, Some(4096)).is_err());
     }
 
     #[test]

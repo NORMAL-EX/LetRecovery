@@ -2450,6 +2450,7 @@
         "我已备份，开始全盘重装": "Sicherung erstellt – vollständige Neuinstallation starten",
         "请输入有效的新系统分区大小（GB）。": "Geben Sie eine gültige Größe der neuen Systempartition in GB ein.",
         "新系统分区大小超出支持范围。": "Die Größe der neuen Systempartition liegt außerhalb des unterstützten Bereichs.",
+        "双系统需缩减 {} MiB（含预留），源分区共 {} MiB。请减小新系统分区大小。": "Dual-Boot benötigt {} MiB einschließlich Reserve. Die Quellpartition umfasst insgesamt {} MiB. Wählen Sie eine kleinere neue Partition.",
         "新系统分区至少需要 {:.1} GB（所选镜像展开大小加 2 GB）。": "Die neue Systempartition benötigt mindestens {:.1} GB (entpackte Größe des ausgewählten Abbilds plus 2 GB).",
         "所选源分区没有可用盘符。": "Die ausgewählte Quellpartition hat keinen verwendbaren Laufwerkbuchstaben.",
         "查询所选分区可缩小空间失败：{}": "Der verkleinerbare Speicherplatz der ausgewählten Partition konnte nicht ermittelt werden: {}",

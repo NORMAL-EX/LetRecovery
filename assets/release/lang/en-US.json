@@ -2450,6 +2450,7 @@
         "我已备份，开始全盘重装": "I have backed up; start full-disk reinstall",
         "请输入有效的新系统分区大小（GB）。": "Enter a valid new-system partition size in GB.",
         "新系统分区大小超出支持范围。": "The new-system partition size is outside the supported range.",
+        "双系统需缩减 {} MiB（含预留），源分区共 {} MiB。请减小新系统分区大小。": "Dual boot needs {} MiB including reserve. The source partition is {} MiB. Choose a smaller new partition.",
         "新系统分区至少需要 {:.1} GB（所选镜像展开大小加 2 GB）。": "The new-system partition requires at least {:.1} GB (expanded selected image size plus 2 GB).",
         "所选源分区没有可用盘符。": "The selected source partition has no usable drive letter.",
         "查询所选分区可缩小空间失败：{}": "Failed to query shrinkable space on the selected partition: {}",
