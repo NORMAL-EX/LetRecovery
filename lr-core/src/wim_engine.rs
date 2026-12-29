@@ -17,6 +17,9 @@ use crate::image_meta::WimProgress;
 use crate::wimgapi::WimgapiManager;
 use crate::wimlib::WimlibManager;
 
+mod apply;
+pub use apply::{ApplyError, ApplyStep};
+
 pub const WIM_OPERATION_CANCELLED: &str = "WIM operation cancelled";
 
 fn cancellation_requested(cancel: Option<&Arc<AtomicBool>>) -> bool {
@@ -88,7 +91,7 @@ static ACTIVE_ENGINE: AtomicU8 = AtomicU8::new(0);
 /// 设置当前进程的镜像引擎选择。
 pub fn set_active_engine(engine: WimEngine) {
     ACTIVE_ENGINE.store(engine.as_u8(), Ordering::SeqCst);
-    log::info!("WIM 引擎已设置为：{}", engine.name());
+    log::info!("event=image.engine_selected engine={}", engine.name());
 }
 
 /// 读取当前进程的镜像引擎选择。
@@ -109,7 +112,8 @@ pub struct WimEngineManager {
 impl WimEngineManager {
     /// 按指定引擎构造。libwim 始终初始化；若指定 wimgapi 但其初始化失败，则回退 libwim。
     pub fn new(engine: WimEngine) -> Result<Self, String> {
-        let libwim = WimlibManager::new().map_err(|e| format!("libwim 初始化失败: {}", e))?;
+        let libwim =
+            WimlibManager::new().map_err(|e| format!("libwim initialization failed: {}", e))?;
 
         let mut active = WimEngine::Libwim;
         let mut wimgapi = None;
@@ -119,10 +123,13 @@ impl WimEngineManager {
                 Ok(w) => {
                     wimgapi = Some(w);
                     active = WimEngine::Wimgapi;
-                    log::info!("WIM 引擎：wimgapi 已就绪");
+                    log::info!("event=image.engine_ready engine=wimgapi");
                 }
                 Err(e) => {
-                    log::warn!("wimgapi 初始化失败，自动回退 libwim：{}", e);
+                    log::warn!(
+                        "event=image.engine_fallback from=wimgapi to=libwim cause={}",
+                        e
+                    );
                 }
             }
         }
@@ -137,6 +144,19 @@ impl WimEngineManager {
     /// 按当前进程全局选择的引擎构造。
     pub fn new_current() -> Result<Self, String> {
         Self::new(active_engine())
+    }
+
+    /// WOF flags and exact split-resource lists are libwim-only operations.
+    pub fn apply_engine(
+        &self,
+        image: &str,
+        compact: Option<crate::wimlib::CompactMode>,
+    ) -> WimEngine {
+        if compact.is_some() || image.to_ascii_lowercase().ends_with(".swm") {
+            WimEngine::Libwim
+        } else {
+            self.active
+        }
     }
 
     /// 实际生效的引擎。
@@ -163,7 +183,7 @@ impl WimEngineManager {
         target_dir: &str,
         index: u32,
         progress_tx: Option<Sender<WimProgress>>,
-    ) -> Result<(), String> {
+    ) -> Result<(), ApplyError> {
         self.apply_image_cancellable(image_file, target_dir, index, progress_tx, None)
     }
 
@@ -174,94 +194,50 @@ impl WimEngineManager {
         index: u32,
         progress_tx: Option<Sender<WimProgress>>,
         cancel: Option<Arc<AtomicBool>>,
-    ) -> Result<(), String> {
-        if cancellation_requested(cancel.as_ref()) {
-            return Err(WIM_OPERATION_CANCELLED.to_owned());
-        }
-        if image_file.to_ascii_lowercase().ends_with(".swm") {
-            if self.active == WimEngine::Wimgapi {
-                log::info!("SWM apply uses libwim because exact resource-file binding is required");
-            }
-            return self.libwim.apply_image_cancellable(
+    ) -> Result<(), ApplyError> {
+        let libwim = || {
+            self.libwim.apply_image_cancellable(
                 image_file,
                 target_dir,
                 index,
-                progress_tx,
-                cancel,
-            );
-        }
-        if self.active == WimEngine::Wimgapi {
-            if let Some(w) = &self.wimgapi {
-                match w.apply_image_cancellable(
-                    image_file,
-                    target_dir,
-                    index,
-                    progress_tx.clone(),
-                    cancel.clone(),
-                ) {
-                    Ok(()) if cancellation_requested(cancel.as_ref()) => {
-                        return Err(WIM_OPERATION_CANCELLED.to_owned());
-                    }
-                    Ok(()) => return Ok(()),
-                    Err(e) => {
-                        if cancellation_requested(cancel.as_ref()) {
-                            return Err(WIM_OPERATION_CANCELLED.to_owned());
-                        }
-                        log::warn!("wimgapi 应用镜像失败，回退 libwim：{}", e);
-                    }
-                }
-            }
-        }
-        if cancellation_requested(cancel.as_ref()) {
-            return Err(WIM_OPERATION_CANCELLED.to_owned());
-        }
-        let libwim_result = self.libwim.apply_image_cancellable(
-            image_file,
-            target_dir,
-            index,
-            progress_tx.clone(),
-            cancel.clone(),
-        );
-        let libwim_error = match libwim_result {
-            Ok(()) => return Ok(()),
-            Err(error) => error,
+                progress_tx.clone(),
+                cancel.clone(),
+            )
         };
-        if cancellation_requested(cancel.as_ref()) || self.active == WimEngine::Wimgapi {
-            // wimgapi already ran above, or the user cancelled.
-            return Err(libwim_error);
+        if image_file.to_ascii_lowercase().ends_with(".swm") {
+            return libwim();
         }
-        // The default libwim engine failed. Windows' own WIM API reads every format Windows
-        // Setup accepts; try it once before failing the installation.
-        log::warn!(
-            "libwim 应用镜像失败，尝试 Windows 自带的 wimgapi：{}",
-            libwim_error
-        );
-        match WimgapiManager::new() {
-            Ok(wimgapi) => {
-                match wimgapi.apply_image_cancellable(
-                    image_file,
-                    target_dir,
-                    index,
-                    progress_tx,
-                    cancel.clone(),
-                ) {
-                    Ok(()) if cancellation_requested(cancel.as_ref()) => {
-                        Err(WIM_OPERATION_CANCELLED.to_owned())
-                    }
-                    Ok(()) => {
-                        log::info!("wimgapi 回退应用镜像成功");
-                        Ok(())
-                    }
-                    Err(wimgapi_error) => Err(format!(
-                        "{libwim_error}; wimgapi 回退也失败: {wimgapi_error}"
-                    )),
-                }
-            }
-            Err(error) => {
-                log::warn!("wimgapi 不可用，无法回退：{}", error);
-                Err(libwim_error)
-            }
+        let windows = |manager: &WimgapiManager| {
+            manager.apply_image_cancellable(
+                image_file,
+                target_dir,
+                index,
+                progress_tx.clone(),
+                cancel.clone(),
+            )
+        };
+        match &self.wimgapi {
+            Some(manager) => apply::with_fallback(cancel.as_ref(), || windows(manager), libwim),
+            None => apply::with_fallback(cancel.as_ref(), libwim, || {
+                let manager = WimgapiManager::new()
+                    .map_err(|error| ApplyError::initialize(WimEngine::Wimgapi, error))?;
+                windows(&manager)
+            }),
         }
+    }
+
+    /// Compact extraction must use the same libwim instance and authenticated resources.
+    pub fn apply_image_compact(
+        &self,
+        image_file: &str,
+        resources: Option<&[PathBuf]>,
+        target: &str,
+        index: u32,
+        mode: crate::wimlib::CompactMode,
+        progress: Option<Sender<WimProgress>>,
+    ) -> Result<(), ApplyError> {
+        self.libwim
+            .apply_image_compact(image_file, resources, target, index, mode, progress)
     }
 
     /// Apply an authenticated SWM set by referencing only the exact ordered paths supplied by
@@ -274,7 +250,7 @@ impl WimEngineManager {
         target_dir: &str,
         index: u32,
         progress_tx: Option<Sender<WimProgress>>,
-    ) -> Result<(), String> {
+    ) -> Result<(), ApplyError> {
         if self.active == WimEngine::Wimgapi {
             log::info!(
                 "authenticated SWM apply uses libwim because exact resource binding is required"

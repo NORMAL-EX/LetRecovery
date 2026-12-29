@@ -12,15 +12,11 @@ use std::sync::mpsc::Sender;
 
 use crate::core::dism_exe::{DismExe, DismExeProgress};
 use crate::tr;
-use lr_core::image_meta::{WimProgress, WIM_COMPRESS_LZMS, WIM_COMPRESS_LZX};
+use lr_core::image_meta::{WIM_COMPRESS_LZMS, WIM_COMPRESS_LZX};
 use lr_core::WimEngineManager;
 
-/// 操作进度
-#[derive(Debug, Clone)]
-pub struct DismProgress {
-    pub percentage: u8,
-    pub status: String,
-}
+/// Both endpoints and both engines publish the same progress record.
+pub use lr_core::image_meta::WimProgress as DismProgress;
 
 pub struct Dism;
 
@@ -56,6 +52,45 @@ impl ImageVerificationError {
     }
 }
 
+/// Start only after open and resource binding. Dropping the signal wakes the monitor on
+/// success, error or unwind, even if the library never reports 100%. A retry gets a fresh monitor.
+fn monitor_verification<T>(
+    progress: Option<&Sender<DismProgress>>,
+    verify: impl FnOnce() -> T,
+) -> T {
+    let Some(tx) = progress else {
+        return verify();
+    };
+    std::thread::scope(|scope| {
+        let (done, signal) = std::sync::mpsc::channel::<()>();
+        let monitor = scope.spawn(move || {
+            let mut last = 0;
+            loop {
+                let p = lr_core::wimlib::Wimlib::get_global_progress();
+                if p > last {
+                    last = p;
+                    let _ = tx.send(DismProgress {
+                        percentage: p,
+                        status: tr!("正在校验镜像 ({}%)...", p),
+                    });
+                }
+                if p >= 100
+                    || !matches!(
+                        signal.recv_timeout(std::time::Duration::from_millis(100)),
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+                    )
+                {
+                    break;
+                }
+            }
+        });
+        let result = verify();
+        drop(done);
+        let _ = monitor.join();
+        result
+    })
+}
+
 impl Dism {
     pub fn new() -> Self {
         Self
@@ -84,8 +119,6 @@ impl Dism {
         progress_tx: Option<Sender<DismProgress>>,
     ) -> Result<(), ImageVerificationError> {
         use lr_core::wimlib::Wimlib;
-        use std::sync::atomic::{AtomicBool, Ordering};
-        use std::sync::Arc;
         use std::time::Duration;
 
         log::info!("[Dism] 校验镜像完整性: {}", image_file);
@@ -93,52 +126,20 @@ impl Dism {
         let lib = Wimlib::new()
             .map_err(|error| ImageVerificationError::Other(tr!("wimlib 初始化失败: {}", error)))?;
 
-        // 进度监控线程：读取 wimlib 全局校验进度并上报
-        let done = Arc::new(AtomicBool::new(false));
-        let done_mon = Arc::clone(&done);
-        let tx = progress_tx.clone();
-        let monitor = std::thread::spawn(move || {
-            let mut last = 0u8;
-            loop {
-                if done_mon.load(Ordering::SeqCst) {
-                    break;
-                }
-                let p = Wimlib::get_global_progress();
-                if p > last {
-                    last = p;
-                    if let Some(ref t) = tx {
-                        let _ = t.send(DismProgress {
-                            percentage: p,
-                            status: tr!("正在校验镜像 ({}%)...", p),
-                        });
-                    }
-                }
-                if p >= 100 {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(100));
-            }
-        });
-
         let result = 'verify: {
             for attempt in 1..=VERIFY_OUT_OF_MEMORY_MAX_ATTEMPTS {
                 let handle = lib.open_wim(image_file).map_err(|error| {
                     ImageVerificationError::Other(tr!("打开镜像失败: {}", error))
                 })?;
                 if resources.len() > 1 {
-                    let references = resources[1..]
-                        .iter()
-                        .map(|path| path.to_string_lossy().into_owned())
-                        .collect::<Vec<_>>();
-                    let references = references.iter().map(String::as_str).collect::<Vec<_>>();
-                    if let Err(error) = handle.reference_resource_files_exact(&references) {
+                    if let Err(error) = handle.reference_resource_files_exact(&resources[1..]) {
                         break 'verify Err(ImageVerificationError::Other(tr!(
                             "引用镜像分卷失败: {}",
                             error
                         )));
                     }
                 }
-                match handle.verify_detailed() {
+                match monitor_verification(progress_tx.as_ref(), || handle.verify_detailed()) {
                     Ok(()) => break 'verify Ok(()),
                     Err(error) if should_retry_verify_error(error.code(), attempt) => {
                         log::warn!(
@@ -169,8 +170,6 @@ impl Dism {
             }
             unreachable!("bounded verification attempts always return on their final attempt");
         };
-        done.store(true, Ordering::SeqCst);
-        let _ = monitor.join();
 
         match result {
             Ok(_) => {
@@ -210,67 +209,37 @@ impl Dism {
         progress_tx: Option<Sender<DismProgress>>,
         compact: Option<lr_core::wimlib::CompactMode>,
     ) -> Result<()> {
-        log::info!("[Dism] 应用镜像: {} -> {}", image_file, apply_dir);
-
-        let wim_manager = WimEngineManager::new_current()
-            .map_err(|e| anyhow::anyhow!("{}", tr!("镜像引擎初始化失败: {}", e)))?;
-
-        // 创建进度转换通道
-        let (wim_tx, wim_rx) = std::sync::mpsc::channel::<WimProgress>();
-
-        // 启动进度转发线程
-        let progress_tx_clone = progress_tx.clone();
-        let forward_thread = std::thread::spawn(move || {
-            while let Ok(progress) = wim_rx.recv() {
-                if let Some(ref tx) = progress_tx_clone {
-                    let _ = tx.send(DismProgress {
-                        percentage: progress.percentage,
-                        status: progress.status,
-                    });
-                }
-            }
-        });
-
-        // 应用镜像
-        let result = if let Some(mode) = compact {
-            // 紧凑释放只由内置 libwim 支持（wimgapi 没有对应参数）。
-            match lr_core::wimlib::WimlibManager::new() {
-                Ok(manager) => manager.apply_image_compact(
-                    image_file,
-                    exact_resource_files,
-                    apply_dir,
-                    index,
-                    mode,
-                    Some(wim_tx),
-                ),
-                Err(error) => Err(error.to_string()),
-            }
+        let wim_manager = WimEngineManager::new_current().map_err(|error| {
+            lr_core::wim_engine::ApplyError::initialize(lr_core::WimEngine::Libwim, error)
+        })?;
+        log::info!(
+            "event=image.apply_started engine={} index={index}",
+            wim_manager.apply_engine(image_file, compact).name()
+        );
+        if let Some(mode) = compact {
+            wim_manager.apply_image_compact(
+                image_file,
+                exact_resource_files,
+                apply_dir,
+                index,
+                mode,
+                progress_tx,
+            )?;
+        } else if let Some(files) =
+            exact_resource_files.filter(|_| image_file.to_ascii_lowercase().ends_with(".swm"))
+        {
+            wim_manager.apply_image_with_exact_swm_resources(
+                image_file,
+                files,
+                apply_dir,
+                index,
+                progress_tx,
+            )?;
         } else {
-            match exact_resource_files {
-                Some(resources) if image_file.to_ascii_lowercase().ends_with(".swm") => wim_manager
-                    .apply_image_with_exact_swm_resources(
-                        image_file,
-                        resources,
-                        apply_dir,
-                        index,
-                        Some(wim_tx),
-                    ),
-                _ => wim_manager.apply_image(image_file, apply_dir, index, Some(wim_tx)),
-            }
-        };
-
-        // 等待转发线程结束
-        let _ = forward_thread.join();
-
-        match result {
-            Ok(_) => {
-                log::info!("[Dism] 镜像应用成功");
-                Ok(())
-            }
-            Err(e) => {
-                anyhow::bail!("{}", tr!("镜像应用失败: {}", e))
-            }
+            wim_manager.apply_image(image_file, apply_dir, index, progress_tx)?;
         }
+        log::info!("event=image.apply_completed index={index}");
+        Ok(())
     }
 
     fn capture_image_raw(
@@ -287,30 +256,14 @@ impl Dism {
         let wim_manager = WimEngineManager::new_current()
             .map_err(|e| anyhow::anyhow!("{}", tr!("镜像引擎初始化失败: {}", e)))?;
 
-        let (wim_tx, wim_rx) = std::sync::mpsc::channel::<WimProgress>();
-
-        let progress_tx_clone = progress_tx.clone();
-        let forward_thread = std::thread::spawn(move || {
-            while let Ok(progress) = wim_rx.recv() {
-                if let Some(ref tx) = progress_tx_clone {
-                    let _ = tx.send(DismProgress {
-                        percentage: progress.percentage,
-                        status: progress.status,
-                    });
-                }
-            }
-        });
-
         let result = wim_manager.capture_image(
             capture_dir,
             image_file,
             name,
             description,
             compression,
-            Some(wim_tx),
+            progress_tx,
         );
-
-        let _ = forward_thread.join();
 
         match result {
             Ok(_) => {
@@ -470,6 +423,19 @@ mod tests {
         requires_pe_image_verification, should_retry_verify_error,
         VERIFY_OUT_OF_MEMORY_MAX_ATTEMPTS,
     };
+
+    #[test]
+    fn a_failed_verification_releases_the_progress_channel_before_returning() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let failure = super::monitor_verification(Some(&tx), || Err::<(), _>("read failed"));
+        drop(tx);
+        assert_eq!(failure, Err("read failed"));
+        while rx.try_recv().is_ok() {}
+        assert_eq!(
+            rx.try_recv().unwrap_err(),
+            std::sync::mpsc::TryRecvError::Disconnected
+        );
+    }
 
     #[test]
     fn authenticated_normal_endpoint_receipt_stops_duplicate_pe_verification() {

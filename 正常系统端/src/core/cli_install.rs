@@ -110,7 +110,7 @@ pub fn plan_install(spec: &InstallSpec) -> Result<PreparedInstall> {
     }
     let context = execution_context(&intent, partition);
     let phases = NativeInstallExecutor::build_plan(&intent, &context)
-        .map_err(|error| anyhow!("install execution plan rejected the request: {error}"))?;
+        .context("install execution plan rejected the request")?;
     Ok(PreparedInstall {
         intent,
         context,
@@ -212,7 +212,7 @@ pub fn install_plan_json(prepared: &PreparedInstall) -> Value {
             "advanced": effective_advanced_summary(&options.advanced_options),
         },
         "warnings": prepared.planning_warnings.clone(),
-        "phases": prepared.phases.iter().map(|phase| format!("{phase:?}")).collect::<Vec<_>>(),
+        "phases": prepared.phases.iter().map(|phase| phase.name()).collect::<Vec<_>>(),
     })
 }
 
@@ -257,21 +257,27 @@ pub fn run_install(prepared: PreparedInstall) -> Result<Value> {
                 cancellable,
                 overall,
             } => {
-                json!({"event":"phase_started","index":index,"total":total,"phase":format!("{phase:?}"),"cancellable":cancellable,"overall_start":overall.start,"overall_end":overall.end})
+                json!({"event":"phase_started","index":index,"total":total,"phase":phase.name(),"cancellable":cancellable,"overall_start":overall.start,"overall_end":overall.end})
             }
             InstallExecutionEvent::Progress {
                 phase, percentage, ..
-            } => json!({"event":"progress","phase":format!("{phase:?}"),"percentage":percentage}),
+            } => json!({"event":"progress","phase":phase.name(),"percentage":percentage}),
             InstallExecutionEvent::PhaseCompleted {
                 index,
                 total,
                 phase,
                 overall_end,
             } => {
-                json!({"event":"phase_completed","index":index,"total":total,"phase":format!("{phase:?}"),"overall":overall_end})
+                json!({"event":"phase_completed","index":index,"total":total,"phase":phase.name(),"overall":overall_end})
+            }
+            InstallExecutionEvent::Failed { phase, code, .. } => {
+                json!({"event":"failed", "phase": phase.map(|p|p.name()), "code":code})
+            }
+            InstallExecutionEvent::Cancelled { phase } => {
+                json!({"event":"cancelled", "phase":phase.map(|p|p.name())})
             }
             InstallExecutionEvent::Completed(outcome) => {
-                json!({"event":"completed","outcome":format!("{outcome:?}")})
+                json!({"event":"completed","outcome":outcome.name()})
             }
         };
         super::cli::emit_progress(value);
@@ -284,7 +290,7 @@ pub fn run_install(prepared: PreparedInstall) -> Result<Value> {
         &mut reporter,
         &never_cancel,
     )
-    .map_err(|error| anyhow!("native install executor failed: {error}"))?;
+    .context("native install executor failed")?;
     let mut restart_scheduled = false;
     let mut warnings = Vec::<Value>::new();
     if prepared.intent.options.auto_reboot {

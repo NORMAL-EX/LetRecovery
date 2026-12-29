@@ -3,6 +3,71 @@ use std::io;
 
 use serde::{Deserialize, Serialize};
 
+/// The outcome of compensating a failed operation. Absence of an attempt is
+/// distinct from a verified rollback. A second failure never replaces the first.
+#[derive(Debug, Default)]
+pub enum Recovery {
+    #[default]
+    NotAttempted,
+    Succeeded,
+    Failed(anyhow::Error),
+}
+
+/// Live failure data. Keep the original typed sources until the presentation
+/// boundary; the persisted OperationError below remains backwards compatible.
+#[derive(Debug)]
+pub struct Failure {
+    primary: anyhow::Error,
+    recovery: Recovery,
+}
+
+impl Failure {
+    pub fn new(primary: anyhow::Error) -> Self {
+        Self {
+            primary,
+            recovery: Recovery::NotAttempted,
+        }
+    }
+
+    pub fn context(mut self, operation: &'static str) -> Self {
+        self.primary = self.primary.context(operation);
+        self
+    }
+
+    pub fn with_recovery(mut self, result: anyhow::Result<()>) -> Self {
+        self.recovery = match result {
+            Ok(()) => Recovery::Succeeded,
+            Err(error) => Recovery::Failed(error),
+        };
+        self
+    }
+
+    pub fn primary(&self) -> &anyhow::Error {
+        &self.primary
+    }
+
+    pub fn recovery(&self) -> &Recovery {
+        &self.recovery
+    }
+}
+
+impl fmt::Display for Failure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:#}", self.primary)?;
+        match &self.recovery {
+            Recovery::NotAttempted => Ok(()),
+            Recovery::Succeeded => f.write_str("; recovery=succeeded"),
+            Recovery::Failed(error) => write!(f, "; recovery=failed: {error:#}"),
+        }
+    }
+}
+
+impl std::error::Error for Failure {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.primary.as_ref())
+    }
+}
+
 /// Stable categories shared by UI, checkpoint, retry, and support tooling.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

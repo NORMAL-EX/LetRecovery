@@ -146,11 +146,12 @@ pub(crate) unsafe fn install() {
                     bytes.push(byte);
                 }
                 let replacement = match bytes.as_slice() {
-                    b"GetSysColor" => {
-                        Some((hooked_get_sys_color as usize, &ORIGINAL_GET_SYS_COLOR))
-                    }
+                    b"GetSysColor" => Some((
+                        hooked_get_sys_color as *const () as usize,
+                        &ORIGINAL_GET_SYS_COLOR,
+                    )),
                     b"GetSysColorBrush" => Some((
-                        hooked_get_sys_color_brush as usize,
+                        hooked_get_sys_color_brush as *const () as usize,
                         &ORIGINAL_GET_SYS_COLOR_BRUSH,
                     )),
                     _ => None,

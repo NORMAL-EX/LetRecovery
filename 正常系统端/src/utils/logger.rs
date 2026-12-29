@@ -1,10 +1,5 @@
-//! 日志管理模块
-//!
-//! 提供文件日志记录功能，支持：
-//! - 日志文件存储在 `{软件运行目录}/log` 目录
-//! - 日志实时刷新到文件
-//! - 可在运行时动态开关日志
-//! - 日志状态持久化到配置文件
+//! Daily local diagnostics. The barrier goes through the same FIFO as normal
+//! records but bypasses subscriber filters. Remote feedback has its own opt-in.
 
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -12,8 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use parking_lot::RwLock;
-use tracing_appender::non_blocking::WorkerGuard;
+use tracing_appender::non_blocking::{NonBlocking, WorkerGuard};
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{fmt, EnvFilter, Layer};
@@ -24,7 +18,7 @@ use super::path::get_exe_dir;
 static LOG_ENABLED: AtomicBool = AtomicBool::new(true);
 
 /// 全局日志守卫（保持文件写入器存活）
-static LOG_GUARD: OnceLock<RwLock<Option<WorkerGuard>>> = OnceLock::new();
+static LOG_WRITER: OnceLock<(NonBlocking, WorkerGuard)> = OnceLock::new();
 static LOG_BARRIER_ID: AtomicU64 = AtomicU64::new(0);
 static LOG_BARRIER_NONCE: OnceLock<String> = OnceLock::new();
 
@@ -60,6 +54,15 @@ fn log_barrier_nonce() -> anyhow::Result<&'static str> {
 /// 日志管理器
 pub struct LogManager;
 
+/// Queue this token at the actual terminal boundary; polling and disk I/O belong on a worker.
+pub(crate) struct PendingBarrier(String);
+
+impl PendingBarrier {
+    pub(crate) fn confirm(self) -> anyhow::Result<LogBarrierSnapshot> {
+        LogManager::confirm_barrier(self.0)
+    }
+}
+
 /// A flush-complete log object whose directory entry cannot be replaced while held on Windows.
 ///
 /// Consumers that require a byte-accurate snapshot must read from `file()` instead of reopening
@@ -67,6 +70,7 @@ pub struct LogManager;
 pub struct LogBarrierSnapshot {
     path: PathBuf,
     file: std::fs::File,
+    end: u64,
 }
 
 impl LogBarrierSnapshot {
@@ -77,6 +81,14 @@ impl LogBarrierSnapshot {
     pub fn file(&self) -> &std::fs::File {
         &self.file
     }
+
+    pub fn end(&self) -> u64 {
+        self.end
+    }
+
+    pub fn read_text(&self) -> anyhow::Result<String> {
+        lr_core::install_log_handoff::snapshot_text(&self.file, self.end)
+    }
 }
 
 /// Converts tracing's platform-independent LF records to CRLF so the legacy Windows 7 Notepad
@@ -85,6 +97,7 @@ impl LogBarrierSnapshot {
 struct CrLfWriter<W> {
     inner: W,
     previous_was_cr: bool,
+    failed_writes: u64,
 }
 
 impl<W> CrLfWriter<W> {
@@ -92,6 +105,7 @@ impl<W> CrLfWriter<W> {
         Self {
             inner,
             previous_was_cr: false,
+            failed_writes: 0,
         }
     }
 }
@@ -99,6 +113,16 @@ impl<W> CrLfWriter<W> {
 impl<W: Write> Write for CrLfWriter<W> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         let mut converted = Vec::with_capacity(buf.len().saturating_add(16));
+        // tracing-appender 0.2.5 consumes writer errors internally. Emit the gap
+        // on the next successful write, without recursive logging or blocking UI.
+        if self.failed_writes != 0 {
+            write!(
+                converted,
+                "\r\nevent=diagnostics.incomplete write_errors={}\r\n",
+                self.failed_writes
+            )?;
+            self.previous_was_cr = false;
+        }
         for &byte in buf {
             if byte == b'\n' && !self.previous_was_cr {
                 converted.push(b'\r');
@@ -106,13 +130,27 @@ impl<W: Write> Write for CrLfWriter<W> {
             converted.push(byte);
             self.previous_was_cr = byte == b'\r';
         }
-        self.inner.write_all(&converted)?;
+        if let Err(error) = self.inner.write_all(&converted) {
+            self.failed_writes = self.failed_writes.saturating_add(1);
+            return Err(error);
+        }
+        self.failed_writes = 0;
         Ok(buf.len())
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        self.inner.flush()
+        self.inner
+            .flush()
+            .inspect_err(|_| self.failed_writes = self.failed_writes.saturating_add(1))
     }
+}
+
+fn daily_log_name(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|s| s.to_str())
+        .and_then(|s| s.strip_prefix("LetRecovery."))
+        .and_then(|s| s.strip_suffix(".log"))
+        .is_some_and(|s| s.len() == 10 && chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").is_ok())
 }
 
 impl LogManager {
@@ -156,7 +194,7 @@ impl LogManager {
 
             // 文件日志格式层
             let file_layer = fmt::layer()
-                .with_writer(non_blocking)
+                .with_writer(non_blocking.clone())
                 .with_ansi(false)
                 .with_target(true)
                 .with_thread_ids(false)
@@ -169,13 +207,14 @@ impl LogManager {
             tracing_subscriber::registry().with(file_layer).init();
 
             // 保存守卫以保持日志文件打开
-            let lock = LOG_GUARD.get_or_init(|| RwLock::new(None));
-            *lock.write() = Some(guard);
+            LOG_WRITER
+                .set((non_blocking, guard))
+                .map_err(|_| anyhow::anyhow!("log writer already initialized"))?;
 
             // 兼容 log crate 的宏
             Self::setup_log_compat();
 
-            log::info!("日志系统初始化完成，日志目录: {}", log_dir.display());
+            log::info!("event=diagnostics.initialized rotation=utc_daily");
         } else {
             // 日志禁用时，使用空订阅器
             let noop_layer = fmt::layer()
@@ -219,7 +258,7 @@ impl LogManager {
     /// 强制将所有缓冲的日志写入文件
     pub fn flush() {
         if let Err(error) = Self::flush_barrier() {
-            log::warn!("日志落盘屏障失败: {error:#}");
+            log::warn!("event=diagnostics.barrier_failed cause={error:#}");
         }
     }
 
@@ -232,6 +271,10 @@ impl LogManager {
     /// processed. Failure is returned to the caller instead of being presented
     /// as a successful snapshot boundary.
     pub fn flush_barrier() -> anyhow::Result<LogBarrierSnapshot> {
+        Self::begin_barrier()?.confirm()
+    }
+
+    pub(crate) fn begin_barrier() -> anyhow::Result<PendingBarrier> {
         use anyhow::bail;
 
         if !Self::is_enabled() {
@@ -244,8 +287,16 @@ impl LogManager {
             log_barrier_nonce()?,
             id
         );
-        log::info!("{marker}");
+        let (writer, _) = LOG_WRITER
+            .get()
+            .ok_or_else(|| anyhow::anyhow!("log writer unavailable"))?;
+        Self::enqueue_barrier(writer, &marker)?;
 
+        Ok(PendingBarrier(marker))
+    }
+
+    fn confirm_barrier(marker: String) -> anyhow::Result<LogBarrierSnapshot> {
+        use anyhow::bail;
         let deadline = Instant::now() + Duration::from_secs(5);
         let mut last_candidate_error = None;
         loop {
@@ -270,6 +321,24 @@ impl LogManager {
             }
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    fn enqueue_barrier(writer: &NonBlocking, marker: &str) -> anyhow::Result<()> {
+        // Do not use log::info!: RUST_LOG may suppress it. NonBlocking::flush
+        // is a no-op. A successful enqueue still requires readback and sync.
+        let mut writer = writer.clone();
+        let counter = writer.error_counter();
+        let dropped = counter.dropped_lines();
+        let mut bytes = Vec::new();
+        if dropped != 0 {
+            writeln!(bytes, "event=diagnostics.incomplete queue_drops={dropped}")?;
+        }
+        writeln!(bytes, "{marker}")?;
+        writer.write_all(&bytes)?;
+        if counter.dropped_lines() != dropped {
+            anyhow::bail!("log writer queue overflow while enqueueing barrier");
+        }
+        Ok(())
     }
 
     fn barrier_log_candidates(limit: usize) -> Vec<PathBuf> {
@@ -307,19 +376,25 @@ impl LogManager {
                     continue;
                 }
             };
-            let contains = match Self::log_tail_contains(&mut file, path, marker) {
-                Ok(contains) => contains,
+            let end = match Self::log_tail_end(&mut file, path, marker) {
+                Ok(end) => end,
                 Err(error) => {
                     *last_candidate_error = Some(format!("{}: {error:#}", path.display()));
                     continue;
                 }
             };
-            if contains {
-                file.sync_all()
-                    .with_context(|| format!("flush log to storage: {}", path.display()))?;
+            if let Some(end) = end {
+                if let Err(error) = file
+                    .sync_all()
+                    .with_context(|| format!("flush log to storage: {}", path.display()))
+                {
+                    *last_candidate_error = Some(format!("{error:#}"));
+                    continue;
+                }
                 return Ok(Some(LogBarrierSnapshot {
                     path: path.clone(),
                     file,
+                    end,
                 }));
             }
         }
@@ -349,11 +424,11 @@ impl LogManager {
             .with_context(|| format!("open log barrier candidate: {}", path.display()))
     }
 
-    fn log_tail_contains(
+    fn log_tail_end(
         file: &mut std::fs::File,
         path: &Path,
         needle: &[u8],
-    ) -> anyhow::Result<bool> {
+    ) -> anyhow::Result<Option<u64>> {
         use anyhow::Context;
 
         const TAIL_LIMIT: u64 = 256 * 1024;
@@ -368,7 +443,19 @@ impl LogManager {
         file.take(length - start)
             .read_to_end(&mut tail)
             .with_context(|| format!("read log barrier candidate: {}", path.display()))?;
-        Ok(tail.windows(needle.len()).any(|window| window == needle))
+        // Require a complete line. A partial new marker ending in 1 must
+        // never match a barrier ending in 10, or an unfinished write.
+        let mut offset = start;
+        for line in tail.split_inclusive(|b| *b == b'\n') {
+            let end = offset + line.len() as u64;
+            if let Some(line) = line.strip_suffix(b"\n") {
+                if line.strip_suffix(b"\r").unwrap_or(line) == needle {
+                    return Ok(Some(end));
+                }
+            }
+            offset = end;
+        }
+        Ok(None)
     }
 
     /// 获取当前日志文件路径
@@ -376,7 +463,7 @@ impl LogManager {
     /// 返回当天的日志文件路径
     pub fn get_current_log_file() -> PathBuf {
         let log_dir = Self::get_log_dir();
-        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
         log_dir.join(format!("LetRecovery.{}.log", today))
     }
 
@@ -419,13 +506,16 @@ impl LogManager {
             return Ok(());
         }
 
+        let current = Self::get_current_log_file();
         let cutoff = chrono::Local::now() - chrono::Duration::days(days as i64);
 
         for entry in std::fs::read_dir(&log_dir)? {
             let entry = entry?;
             let path = entry.path();
 
-            if path.is_file() {
+            // Feedback deduplication and the installation statistics id also
+            // live here. Only this appender's closed daily logs may expire.
+            if path != current && daily_log_name(&path) && entry.file_type()?.is_file() {
                 if let Ok(metadata) = path.metadata() {
                     if let Ok(modified) = metadata.modified() {
                         let modified: chrono::DateTime<chrono::Local> = modified.into();
@@ -567,7 +657,11 @@ mod tests {
         std::fs::write(&source, b"before\nunique-marker\nafter\n").unwrap();
 
         let mut held = LogManager::open_log_barrier_candidate(&source).unwrap();
-        assert!(LogManager::log_tail_contains(&mut held, &source, b"unique-marker").unwrap());
+        assert!(
+            LogManager::log_tail_end(&mut held, &source, b"unique-marker")
+                .unwrap()
+                .is_some()
+        );
         assert!(std::fs::rename(&source, &moved).is_err());
         assert!(std::fs::remove_file(&source).is_err());
 
@@ -600,9 +694,90 @@ mod tests {
         .unwrap()
         .expect("the valid second candidate must still be inspected");
         assert_eq!(snapshot.path(), valid);
+        assert_eq!(snapshot.read_text().unwrap(), "before\nunique-marker\n");
         assert!(diagnostic.is_some());
 
         drop(snapshot);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn barrier_bypasses_filter_and_preserves_the_confirmed_prefix() {
+        let root = lr_core::scoped_temp_file::ScopedTempDir::create_in(
+            &std::env::temp_dir(),
+            "lr-filtered-barrier",
+        )
+        .unwrap();
+        let path = root.path().join("LetRecovery.2026-12-29.log");
+        let file = std::fs::File::create(&path).unwrap();
+        let (mut writer, guard) = tracing_appender::non_blocking(CrLfWriter::new(file));
+        let subscriber = tracing_subscriber::registry().with(
+            fmt::layer()
+                .with_writer(writer.clone())
+                .with_filter(EnvFilter::new("off")),
+        );
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::info!("filtered");
+            writer.write_all(b"before\n").unwrap();
+            LogManager::enqueue_barrier(&writer, "unique-marker").unwrap();
+            writer.write_all(b"after\n").unwrap();
+        });
+        drop(guard);
+        let mut diagnostic = None;
+        let snapshot = LogManager::find_log_barrier_candidate(
+            std::slice::from_ref(&path),
+            b"unique-marker",
+            &mut diagnostic,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(snapshot.read_text().unwrap(), "before\r\nunique-marker\r\n");
+        assert!(
+            LogManager::find_log_barrier_candidate(&[path], b"unique-mark", &mut diagnostic)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_failed_writer_leaves_an_explicit_gap_when_it_recovers() {
+        #[derive(Default)]
+        struct Intermittent {
+            failed: bool,
+            data: Vec<u8>,
+        }
+        impl Write for Intermittent {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                if !self.failed {
+                    self.failed = true;
+                    return Err(io::Error::other("out of space"));
+                }
+                self.data.write(buf)
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut writer = CrLfWriter::new(Intermittent::default());
+        assert!(writer.write_all(b"unwritten\n").is_err());
+        writer.write_all(b"resumed\n").unwrap();
+        assert_eq!(
+            writer.inner.data,
+            b"\r\nevent=diagnostics.incomplete write_errors=1\r\nresumed\r\n"
+        );
+    }
+
+    #[test]
+    fn retention_only_owns_well_formed_daily_logs() {
+        assert!(daily_log_name(Path::new("LetRecovery.2026-12-29.log")));
+        for path in [
+            "LetRecovery.2026-13-29.log",
+            "feedback-sent.json",
+            "install-stats-id",
+            "other.log",
+            "LetRecovery.note.log",
+        ] {
+            assert!(!daily_log_name(Path::new(path)));
+        }
     }
 }

@@ -181,50 +181,49 @@ fn read_strict_bounded_regular_file(path: &Path, maximum_bytes: u64) -> Result<V
         .with_context(|| format!("read diagnostic file: {}", path.display()))
 }
 
-fn read_complete_line_log_tail_from_handle(file: &fs::File, maximum_bytes: u64) -> Result<Vec<u8>> {
-    let mut file = file.try_clone().context("clone opened diagnostic log")?;
-    let metadata = inspect_opened_regular_file(&file)?;
-    file.seek(SeekFrom::Start(0))
-        .context("rewind opened diagnostic log")?;
-    if metadata.len() <= maximum_bytes {
-        let mut contents = Vec::with_capacity(metadata.len() as usize);
-        Read::by_ref(&mut file)
-            .take(maximum_bytes.saturating_add(1))
-            .read_to_end(&mut contents)
-            .context("read opened diagnostic log")?;
-        if contents.len() as u64 <= maximum_bytes {
-            return Ok(contents);
+/// Read exactly the prefix confirmed by the writer, from the same open object.
+/// A cloned File shares its cursor. One consumer owns this snapshot for the
+/// entire seek/read, and the appender has its own independently opened handle.
+/// A later append cannot move the boundary, while a short read is not success.
+fn snapshot_bytes(file: &fs::File, end: u64, maximum_bytes: u64) -> Result<Vec<u8>> {
+    let mut reader = file.try_clone().context("clone opened diagnostic log")?;
+    if inspect_opened_regular_file(&reader)?.len() < end {
+        bail!("diagnostic log shortened after the writer barrier");
+    }
+    let marker = LOG_TAIL_TRUNCATION_MARKER.len() as u64;
+    let start = if end <= maximum_bytes {
+        0
+    } else {
+        if maximum_bytes <= marker {
+            bail!("diagnostic log limit is too small for the truncation marker");
         }
+        // Include one preceding byte to avoid dropping a whole line when the
+        // boundary already coincides with the beginning of a record.
+        end - (maximum_bytes - marker) - 1
+    };
+    reader
+        .seek(SeekFrom::Start(start))
+        .context("seek to confirmed log range")?;
+    let mut bytes = vec![0; usize::try_from(end - start)?];
+    reader
+        .read_exact(&mut bytes)
+        .context("read confirmed log range")?;
+    if start == 0 {
+        return Ok(bytes);
     }
+    let from = bytes
+        .iter()
+        .position(|byte| *byte == b'\n')
+        .map_or(bytes.len(), |i| i + 1);
+    let mut result = LOG_TAIL_TRUNCATION_MARKER.to_vec();
+    result.extend_from_slice(&bytes[from..]);
+    Ok(result)
+}
 
-    if maximum_bytes <= LOG_TAIL_TRUNCATION_MARKER.len() as u64 {
-        bail!("diagnostic log size limit is too small for the truncation marker");
-    }
-    let current_length = file
-        .metadata()
-        .context("refresh opened diagnostic log metadata")?
-        .len();
-    let content_budget = maximum_bytes - LOG_TAIL_TRUNCATION_MARKER.len() as u64;
-    let start = current_length.saturating_sub(content_budget);
-    file.seek(SeekFrom::Start(start))
-        .context("seek to diagnostic log tail")?;
-    let mut tail = Vec::with_capacity(content_budget as usize);
-    file.take(content_budget.saturating_add(1))
-        .read_to_end(&mut tail)
-        .context("read diagnostic log tail")?;
-    if tail.len() as u64 > content_budget {
-        tail.remove(0);
-    }
-    if start > 0 {
-        tail = match tail.iter().position(|byte| *byte == b'\n') {
-            Some(newline) => tail.split_off(newline + 1),
-            None => Vec::new(),
-        };
-    }
-    let mut contents = Vec::with_capacity(LOG_TAIL_TRUNCATION_MARKER.len() + tail.len());
-    contents.extend_from_slice(LOG_TAIL_TRUNCATION_MARKER);
-    contents.extend_from_slice(&tail);
-    Ok(contents)
+/// The feedback worker reads one bounded view. It never reopens the UI path.
+pub fn snapshot_text(file: &fs::File, end: u64) -> Result<String> {
+    let bytes = snapshot_bytes(file, end, MAX_STAGE_LOG_BYTES)?;
+    Ok(crate::operation::diagnostic_text(&bytes))
 }
 
 fn read_complete_line_log_tail(path: &Path, maximum_bytes: u64) -> Result<Vec<u8>> {
@@ -238,7 +237,7 @@ fn read_complete_line_log_tail(path: &Path, maximum_bytes: u64) -> Result<Vec<u8
             parent.display()
         )
     })?;
-    read_complete_line_log_tail_from_handle(&file, maximum_bytes)
+    snapshot_bytes(&file, file.metadata()?.len(), maximum_bytes)
         .with_context(|| format!("read diagnostic log: {}", path.display()))
 }
 
@@ -264,17 +263,12 @@ fn retain_complete_line_tail(mut contents: Vec<u8>, maximum_bytes: u64) -> Resul
 }
 
 fn sanitize_and_bound_log(input: Vec<u8>) -> Result<Vec<u8>> {
-    let text = String::from_utf8_lossy(&input);
+    let text = crate::operation::diagnostic_text(&input);
     retain_complete_line_tail(redact_log_text(&text).into_bytes(), MAX_STAGE_LOG_BYTES)
 }
 
 fn read_sanitized_log(path: &Path) -> Result<Vec<u8>> {
     let input = read_complete_line_log_tail(path, MAX_STAGE_LOG_BYTES)?;
-    sanitize_and_bound_log(input)
-}
-
-fn read_sanitized_log_from_handle(file: &fs::File) -> Result<Vec<u8>> {
-    let input = read_complete_line_log_tail_from_handle(file, MAX_STAGE_LOG_BYTES)?;
     sanitize_and_bound_log(input)
 }
 
@@ -460,8 +454,25 @@ pub fn stage_desktop_log_from_file(
     session_id: &str,
     build: &str,
 ) -> Result<DesktopLogManifest> {
+    stage_desktop_log_from_snapshot(
+        source,
+        source.metadata()?.len(),
+        data_directory,
+        session_id,
+        build,
+    )
+}
+
+/// Stage only the byte range observed at the successful, same-handle barrier.
+pub fn stage_desktop_log_from_snapshot(
+    source: &fs::File,
+    end: u64,
+    data_directory: &Path,
+    session_id: &str,
+    build: &str,
+) -> Result<DesktopLogManifest> {
     validate_session_id(session_id)?;
-    let contents = read_sanitized_log_from_handle(source)?;
+    let contents = sanitize_and_bound_log(snapshot_bytes(source, end, MAX_STAGE_LOG_BYTES)?)?;
     stage_desktop_log_contents(contents, data_directory, session_id, build)
 }
 
@@ -527,7 +538,8 @@ fn read_verified_staged_desktop_log(data_directory: &Path, session_id: &str) -> 
         let mut candidate = None;
         for entry in entries {
             let entry = entry?;
-            let name = entry.file_name().to_string_lossy().to_string();
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue };
             let Some(hex) = name
                 .strip_prefix("normal-")
                 .and_then(|v| v.strip_suffix(".log"))
@@ -637,8 +649,7 @@ pub fn publish_combined_install_log(
     }
     let directory = target_root.join("LetRecovery").join("Logs");
     // 只发布一份合并日志。旧版本还会写一份内容完全相同的 LetRecovery-install-<会话>.log，
-    // 会话号已经写在日志正文里，不需要再复制一份。
-    let _ = session_id;
+    // 会话只用于绑定可信来源，文件名不含会话标识。
     atomic_publish_diagnostic(&directory, "LetRecovery-install.log", &combined)
 }
 
@@ -901,6 +912,34 @@ mod tests {
         let copied = copy_desktop_log_to_pe(&data, &pe, "session-recover").unwrap();
         assert_eq!(fs::read(copied).unwrap(), fs::read(source).unwrap());
         assert!(manifest.blob_file.starts_with("normal-"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn confirmed_range_excludes_late_appends_and_rejects_a_short_read() {
+        let root = temp_directory("bound");
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("daily.log");
+        let original = "\u{feff}first\r\n\r\n精确 e\u{301}  \nlast\0";
+        fs::write(&path, original).unwrap();
+        let held = fs::File::open(&path).unwrap();
+        let end = held.metadata().unwrap().len();
+        fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(b"late message")
+            .unwrap();
+        assert_eq!(snapshot_text(&held, end).unwrap(), original);
+        stage_desktop_log_from_snapshot(&held, end, &root.join("data"), "confirmed", "test")
+            .unwrap();
+        assert_eq!(
+            read_verified_staged_desktop_log(&root.join("data"), "confirmed").unwrap(),
+            original.as_bytes()
+        );
+        fs::write(&path, b"short").unwrap();
+        assert!(snapshot_text(&held, end).is_err());
+        drop(held);
         fs::remove_dir_all(root).unwrap();
     }
 }

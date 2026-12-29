@@ -18,16 +18,12 @@ use crate::core::dism_cmd::DismCmd;
 use crate::core::driver::DriverManager;
 use crate::core::system_utils;
 use crate::tr;
-use lr_core::image_meta::{WimProgress, WIM_COMPRESS_LZMS, WIM_COMPRESS_LZX};
+use lr_core::image_meta::{WIM_COMPRESS_LZMS, WIM_COMPRESS_LZX};
 use lr_core::wimlib::WimlibManager;
 use lr_core::WimEngineManager;
 
-/// 操作进度
-#[derive(Debug, Clone)]
-pub struct DismProgress {
-    pub percentage: u8,
-    pub status: String,
-}
+/// Both endpoints and both engines publish the same progress record.
+pub use lr_core::image_meta::WimProgress as DismProgress;
 
 /// 镜像分卷信息
 #[derive(Debug, Clone)]
@@ -137,47 +133,16 @@ impl Dism {
         progress_tx: Option<Sender<DismProgress>>,
         cancel: Option<Arc<AtomicBool>>,
     ) -> Result<()> {
+        let wim_manager = WimEngineManager::new_current().map_err(|error| {
+            lr_core::wim_engine::ApplyError::initialize(lr_core::WimEngine::Libwim, error)
+        })?;
         log::info!(
-            "[Dism] 使用 wimlib 应用镜像: {} -> {}",
-            image_file,
-            apply_dir
+            "event=image.apply_started engine={} index={index}",
+            wim_manager.apply_engine(image_file, None).name()
         );
-
-        let wim_manager = WimEngineManager::new_current()
-            .map_err(|e| anyhow::anyhow!("{}", tr!("镜像引擎初始化失败: {}", e)))?;
-
-        // 创建进度转换通道
-        let (wim_tx, wim_rx) = std::sync::mpsc::channel::<WimProgress>();
-
-        // 启动进度转发线程
-        let progress_tx_clone = progress_tx.clone();
-        let forward_thread = std::thread::spawn(move || {
-            while let Ok(progress) = wim_rx.recv() {
-                if let Some(ref tx) = progress_tx_clone {
-                    let _ = tx.send(DismProgress {
-                        percentage: progress.percentage,
-                        status: progress.status,
-                    });
-                }
-            }
-        });
-
-        // 应用镜像
-        let result =
-            wim_manager.apply_image_cancellable(image_file, apply_dir, index, Some(wim_tx), cancel);
-
-        // 等待转发线程结束
-        let _ = forward_thread.join();
-
-        match result {
-            Ok(_) => {
-                log::info!("[Dism] 镜像应用成功");
-                Ok(())
-            }
-            Err(e) => {
-                anyhow::bail!("{}", tr!("镜像应用失败: {}", e))
-            }
-        }
+        wim_manager.apply_image_cancellable(image_file, apply_dir, index, progress_tx, cancel)?;
+        log::info!("event=image.apply_completed index={index}");
+        Ok(())
     }
 
     fn capture_image_raw(
@@ -198,30 +163,14 @@ impl Dism {
         let wim_manager = WimEngineManager::new_current()
             .map_err(|e| anyhow::anyhow!("{}", tr!("镜像引擎初始化失败: {}", e)))?;
 
-        let (wim_tx, wim_rx) = std::sync::mpsc::channel::<WimProgress>();
-
-        let progress_tx_clone = progress_tx.clone();
-        let forward_thread = std::thread::spawn(move || {
-            while let Ok(progress) = wim_rx.recv() {
-                if let Some(ref tx) = progress_tx_clone {
-                    let _ = tx.send(DismProgress {
-                        percentage: progress.percentage,
-                        status: progress.status,
-                    });
-                }
-            }
-        });
-
         let result = wim_manager.capture_image(
             capture_dir,
             image_file,
             name,
             description,
             compression,
-            Some(wim_tx),
+            progress_tx,
         );
-
-        let _ = forward_thread.join();
 
         match result {
             Ok(_) => {
@@ -238,7 +187,7 @@ impl Dism {
         let library = lr_core::wimlib::Wimlib::new()
             .map_err(|error| anyhow::anyhow!("captured image verifier unavailable: {error}"))?;
         let handle = library
-            .open_wim(&path.to_string_lossy())
+            .open_wim(path)
             .map_err(|error| anyhow::anyhow!("cannot reopen captured image: {error}"))?;
         handle
             .verify()
@@ -743,12 +692,11 @@ impl Dism {
         }
         let _guard = DirGuard(extract_dir.clone());
 
-        let extract_dir_str = extract_dir.to_string_lossy().to_string();
         manager
-            .extract_paths(
+            .extract_paths_to(
                 image_file,
                 index,
-                &extract_dir_str,
+                &extract_dir,
                 &["\\Windows\\System32\\ntdll.dll"],
             )
             .map_err(|e| anyhow::anyhow!("{}", tr!("提取 ntdll.dll 失败: {}", e)))?;

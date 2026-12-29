@@ -15,10 +15,11 @@ use std::ffi::{c_void, OsStr};
 use std::os::windows::ffi::OsStrExt;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
 
+use crate::wim_engine::{ApplyError, ApplyStep};
 use libloading::Library;
 
 use crate::image_meta::WimProgress;
@@ -80,7 +81,7 @@ type FnWIMSetImageInformation = unsafe extern "system" fn(HANDLE, *const c_void,
 type FnWIMRegisterMessageCallback =
     unsafe extern "system" fn(HANDLE, Option<WimMsgCallback>, *mut c_void) -> DWORD;
 type FnWIMUnregisterMessageCallback =
-    unsafe extern "system" fn(HANDLE, Option<WimMsgCallback>) -> DWORD;
+    unsafe extern "system" fn(HANDLE, Option<WimMsgCallback>) -> BOOL;
 
 fn to_wide(s: &str) -> Vec<u16> {
     OsStr::new(s)
@@ -103,7 +104,8 @@ fn merge_close_result(
     if close_succeeded {
         operation
     } else {
-        let close_error = last_err(&format!("WIMCloseHandle failed for {handle_name}"));
+        let error = std::io::Error::last_os_error();
+        let close_error = format!("WIMCloseHandle failed for {handle_name}: {error}");
         match operation {
             Ok(()) => Err(close_error),
             Err(operation_error) => Err(format!("{operation_error}; additionally, {close_error}")),
@@ -115,7 +117,7 @@ macro_rules! load_sym {
     ($lib:expr, $name:literal, $ty:ty) => {{
         let s: libloading::Symbol<$ty> = unsafe {
             $lib.get($name)
-                .map_err(|e| format!("符号 {} 解析失败: {}", String::from_utf8_lossy($name), e))?
+                .map_err(|e| format!("unable to resolve {}: {}", stringify!($ty), e))?
         };
         *s
     }};
@@ -127,7 +129,8 @@ macro_rules! load_sym {
 
 struct ProgressCtx {
     tx: Option<Sender<WimProgress>>,
-    last: u8,
+    last: AtomicU8,
+    aborted: AtomicBool,
     status_prefix: &'static str,
     cancel: Option<Arc<AtomicBool>>,
 }
@@ -142,19 +145,20 @@ unsafe extern "system" fn message_callback(
         return WIM_MSG_SUCCESS;
     }
     catch_unwind(AssertUnwindSafe(|| {
-        let state = &mut *(ctx as *mut ProgressCtx);
+        // WIMMessageCallback may be invoked by multiple provider threads.
+        let state = &*(ctx as *const ProgressCtx);
         if msg == WIM_MSG_PROCESS
             && state
                 .cancel
                 .as_ref()
                 .is_some_and(|cancel| cancel.load(Ordering::SeqCst))
         {
+            state.aborted.store(true, Ordering::SeqCst);
             return WIM_MSG_ABORT_IMAGE;
         }
         if msg == WIM_MSG_PROGRESS {
             let percent = (wparam as u32).min(100) as u8;
-            if percent != state.last {
-                state.last = percent;
+            if percent != state.last.swap(percent, Ordering::Relaxed) {
                 if let Some(ref tx) = state.tx {
                     let _ = tx.send(WimProgress {
                         percentage: percent,
@@ -165,7 +169,11 @@ unsafe extern "system" fn message_callback(
         }
         WIM_MSG_SUCCESS
     }))
-    .unwrap_or(WIM_MSG_ABORT_IMAGE)
+    .unwrap_or(if msg == WIM_MSG_PROCESS {
+        WIM_MSG_ABORT_IMAGE
+    } else {
+        WIM_MSG_SUCCESS
+    })
 }
 
 // ============================================================================
@@ -190,7 +198,7 @@ impl WimgapiManager {
     /// 加载 wimgapi.dll 并解析所需符号。任一步失败即返回 Err（上层据此回退 libwim）。
     pub fn new() -> Result<Self, String> {
         let lib = unsafe { Library::new("wimgapi.dll") }
-            .map_err(|e| format!("加载 wimgapi.dll 失败: {}", e))?;
+            .map_err(|e| format!("loading wimgapi.dll failed: {}", e))?;
 
         let create_file = load_sym!(lib, b"WIMCreateFile\0", FnWIMCreateFile);
         let close_handle = load_sym!(lib, b"WIMCloseHandle\0", FnWIMCloseHandle);
@@ -227,12 +235,19 @@ impl WimgapiManager {
         })
     }
 
-    fn set_temp_to_env(&self, h_wim: HANDLE) {
+    fn set_temp_to_env(&self, h_wim: HANDLE) -> Result<(), ApplyError> {
         let temp = std::env::temp_dir();
-        let wtemp = to_wide(&temp.to_string_lossy());
-        unsafe {
-            (self.set_temp_path)(h_wim, wtemp.as_ptr());
+        let wtemp: Vec<_> = temp
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        // WIMLoadImage requires a temporary path. A full scratch drive here
+        // must never authorize a retry that formats the destination.
+        if unsafe { (self.set_temp_path)(h_wim, wtemp.as_ptr()) } == 0 {
+            return Err(ApplyError::win32(ApplyStep::Configure));
         }
+        Ok(())
     }
 
     /// 释放/应用镜像到目录（与 `WimlibManager::apply_image` 等价）。
@@ -242,7 +257,7 @@ impl WimgapiManager {
         target_dir: &str,
         index: u32,
         progress_tx: Option<Sender<WimProgress>>,
-    ) -> Result<(), String> {
+    ) -> Result<(), ApplyError> {
         self.apply_image_cancellable(image_file, target_dir, index, progress_tx, None)
     }
 
@@ -254,12 +269,12 @@ impl WimgapiManager {
         index: u32,
         progress_tx: Option<Sender<WimProgress>>,
         cancel: Option<Arc<AtomicBool>>,
-    ) -> Result<(), String> {
+    ) -> Result<(), ApplyError> {
         if cancel
             .as_ref()
             .is_some_and(|cancel| cancel.load(Ordering::SeqCst))
         {
-            return Err("WIM operation cancelled".to_owned());
+            return Err(ApplyError::Cancelled(None));
         }
         let wpath = to_wide(image_file);
         let mut disp: DWORD = 0;
@@ -274,61 +289,59 @@ impl WimgapiManager {
             )
         };
         if h_wim.is_null() {
-            return Err(last_err("WIMCreateFile（读取）失败"));
+            return Err(ApplyError::win32(ApplyStep::Open));
         }
 
-        let result = {
-            self.set_temp_to_env(h_wim);
+        if let Err(error) = self.set_temp_to_env(h_wim) {
+            let closed = unsafe { (self.close_handle)(h_wim) } != 0;
+            return ApplyError::closed(Err(error), closed, ApplyStep::CloseFile);
+        }
+        let ctx = Box::new(ProgressCtx {
+            tx: progress_tx,
+            last: AtomicU8::new(255),
+            aborted: AtomicBool::new(false),
+            status_prefix: "释放镜像中",
+            cancel,
+        });
+        let cb_ok = unsafe {
+            (self.register_cb)(
+                h_wim,
+                Some(message_callback),
+                std::ptr::from_ref(ctx.as_ref()).cast_mut().cast(),
+            )
+        } != INVALID_CALLBACK_VALUE;
 
-            let mut ctx = Box::new(ProgressCtx {
-                tx: progress_tx,
-                last: 255,
-                status_prefix: "释放镜像中",
-                cancel: cancel.clone(),
-            });
-            let cb_ok = unsafe {
-                (self.register_cb)(
-                    h_wim,
-                    Some(message_callback),
-                    &mut *ctx as *mut ProgressCtx as *mut c_void,
-                )
-            } != INVALID_CALLBACK_VALUE;
-
-            let h_img = if cb_ok {
-                unsafe { (self.load_image)(h_wim, index) }
+        let h_img = if cb_ok {
+            unsafe { (self.load_image)(h_wim, index) }
+        } else {
+            std::ptr::null_mut()
+        };
+        let res = if !cb_ok {
+            Err(ApplyError::win32(ApplyStep::RegisterProgress))
+        } else if h_img.is_null() {
+            Err(ApplyError::win32(ApplyStep::LoadImage))
+        } else {
+            let wtarget = to_wide(target_dir);
+            let ok = unsafe { (self.apply_image_fn)(h_img, wtarget.as_ptr(), 0) } != 0;
+            // GetLastError belongs to the failed WIMApplyImage call only. Capture it
+            // before cancellation, logging, unregistration or handle cleanup.
+            let failure = (!ok).then(|| ApplyError::win32(ApplyStep::Extract));
+            let r = if ctx.aborted.load(Ordering::SeqCst) {
+                Err(ApplyError::Cancelled(failure.map(Box::new)))
             } else {
-                std::ptr::null_mut()
+                failure.map_or(Ok(()), Err)
             };
-            let res = if !cb_ok {
-                Err(last_err("WIMRegisterMessageCallback failed"))
-            } else if h_img.is_null() {
-                Err(last_err("WIMLoadImage 失败"))
-            } else {
-                let wtarget = to_wide(target_dir);
-                let ok = unsafe { (self.apply_image_fn)(h_img, wtarget.as_ptr(), 0) } != 0;
-                let r = if cancel
-                    .as_ref()
-                    .is_some_and(|cancel| cancel.load(Ordering::SeqCst))
-                {
-                    Err("WIM operation cancelled".to_owned())
-                } else if ok {
-                    Ok(())
-                } else {
-                    Err(last_err("WIMApplyImage 失败"))
-                };
-                let close_succeeded = unsafe { (self.close_handle)(h_img) } != 0;
-                merge_close_result(r, close_succeeded, "loaded image")
-            };
-
-            if cb_ok {
-                unsafe { (self.unregister_cb)(h_wim, Some(message_callback)) };
-            }
-            drop(ctx);
-            res
+            let close_succeeded = unsafe { (self.close_handle)(h_img) } != 0;
+            ApplyError::closed(r, close_succeeded, ApplyStep::CloseImage)
         };
 
+        if cb_ok && unsafe { (self.unregister_cb)(h_wim, Some(message_callback)) } == 0 {
+            let error = std::io::Error::last_os_error();
+            log::warn!("event=image.callback_cleanup_failed cause={error}");
+        }
+        // Keep the context alive through the final close even if unregistration failed.
         let close_succeeded = unsafe { (self.close_handle)(h_wim) } != 0;
-        merge_close_result(result, close_succeeded, "WIM file")
+        ApplyError::closed(res, close_succeeded, ApplyStep::CloseFile)
     }
 
     /// 捕获/备份目录到 WIM/ESD（compression：与 wimlib 取值一致；文件已存在则追加）。
@@ -364,52 +377,52 @@ impl WimgapiManager {
             return Err(last_err("WIMCreateFile（写入）失败"));
         }
 
-        let result = {
-            self.set_temp_to_env(h_wim);
+        if let Err(error) = self.set_temp_to_env(h_wim) {
+            let closed = unsafe { (self.close_handle)(h_wim) } != 0;
+            return merge_close_result(Err(error.to_string()), closed, "WIM file");
+        }
+        let wsource = to_wide(source_dir);
+        let ctx = Box::new(ProgressCtx {
+            tx: progress_tx,
+            last: AtomicU8::new(255),
+            aborted: AtomicBool::new(false),
+            status_prefix: "备份镜像中",
+            cancel: None,
+        });
+        let cb_ok = unsafe {
+            (self.register_cb)(
+                h_wim,
+                Some(message_callback),
+                std::ptr::from_ref(ctx.as_ref()).cast_mut().cast(),
+            )
+        } != INVALID_CALLBACK_VALUE;
 
-            let mut ctx = Box::new(ProgressCtx {
-                tx: progress_tx,
-                last: 255,
-                status_prefix: "备份镜像中",
-                cancel: None,
-            });
-            let cb_ok = unsafe {
-                (self.register_cb)(
-                    h_wim,
-                    Some(message_callback),
-                    &mut *ctx as *mut ProgressCtx as *mut c_void,
-                )
-            } != INVALID_CALLBACK_VALUE;
-
-            let wsource = to_wide(source_dir);
-            let h_img = if cb_ok {
-                unsafe { (self.capture_image_fn)(h_wim, wsource.as_ptr(), 0) }
+        let h_img = if cb_ok {
+            unsafe { (self.capture_image_fn)(h_wim, wsource.as_ptr(), 0) }
+        } else {
+            std::ptr::null_mut()
+        };
+        let res = if !cb_ok {
+            Err(last_err("WIMRegisterMessageCallback failed"))
+        } else if h_img.is_null() {
+            Err(last_err("WIMCaptureImage 失败"))
+        } else {
+            let metadata_result = if !name.is_empty() || !description.is_empty() {
+                self.set_image_info(h_img, name, description)
             } else {
-                std::ptr::null_mut()
+                Ok(())
             };
-            let res = if !cb_ok {
-                Err(last_err("WIMRegisterMessageCallback failed"))
-            } else if h_img.is_null() {
-                Err(last_err("WIMCaptureImage 失败"))
-            } else {
-                let metadata_result = if !name.is_empty() || !description.is_empty() {
-                    self.set_image_info(h_img, name, description)
-                } else {
-                    Ok(())
-                };
-                let close_succeeded = unsafe { (self.close_handle)(h_img) } != 0;
-                merge_close_result(metadata_result, close_succeeded, "captured image")
-            };
-
-            if cb_ok {
-                unsafe { (self.unregister_cb)(h_wim, Some(message_callback)) };
-            }
-            drop(ctx);
-            res
+            let close_succeeded = unsafe { (self.close_handle)(h_img) } != 0;
+            merge_close_result(metadata_result, close_succeeded, "captured image")
         };
 
+        if cb_ok && unsafe { (self.unregister_cb)(h_wim, Some(message_callback)) } == 0 {
+            let error = std::io::Error::last_os_error();
+            log::warn!("event=image.callback_cleanup_failed cause={error}");
+        }
+        // Keep the context alive through the final close even if unregistration failed.
         let close_succeeded = unsafe { (self.close_handle)(h_wim) } != 0;
-        merge_close_result(result, close_succeeded, "WIM file")
+        merge_close_result(res, close_succeeded, "WIM file")
     }
 
     /// 通过 WIMSetImageInformation 写入镜像 NAME/DESCRIPTION（UTF-16 + BOM 的 XML）。
@@ -452,19 +465,21 @@ mod tests {
     #[test]
     fn cancellation_aborts_only_from_the_process_callback() {
         let cancel = Arc::new(AtomicBool::new(false));
-        let mut context = ProgressCtx {
+        let context = ProgressCtx {
             tx: None,
-            last: 255,
+            last: AtomicU8::new(255),
+            aborted: AtomicBool::new(false),
             status_prefix: "test",
             cancel: Some(Arc::clone(&cancel)),
         };
-        let context_ptr = (&mut context as *mut ProgressCtx).cast::<c_void>();
+        let context_ptr = std::ptr::from_ref(&context).cast_mut().cast::<c_void>();
 
         assert_eq!(
             unsafe { message_callback(WIM_MSG_PROCESS, 0, 0, context_ptr) },
             WIM_MSG_SUCCESS
         );
         cancel.store(true, Ordering::SeqCst);
+        assert!(!context.aborted.load(Ordering::SeqCst));
         assert_eq!(
             unsafe { message_callback(WIM_MSG_PROGRESS, 1, 0, context_ptr) },
             WIM_MSG_SUCCESS
@@ -473,5 +488,6 @@ mod tests {
             unsafe { message_callback(WIM_MSG_PROCESS, 0, 0, context_ptr) },
             WIM_MSG_ABORT_IMAGE
         );
+        assert!(context.aborted.load(Ordering::SeqCst));
     }
 }

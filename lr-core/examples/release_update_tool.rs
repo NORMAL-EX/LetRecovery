@@ -188,7 +188,9 @@ fn build_image_index(wim: &Path, objects: &Path) -> Result<ObjectRef, String> {
         .to_owned();
     let result = (|| {
         // wimlib verifies every stream against its SHA-1 while extracting.
-        manager.apply_image(wim_path, &extract_root_text, 1, None)?;
+        manager
+            .apply_image(wim_path, &extract_root_text, 1, None)
+            .map_err(|error| error.to_string())?;
         let mut directories = Vec::new();
         let mut files = Vec::new();
         for entry in &listing.entries {

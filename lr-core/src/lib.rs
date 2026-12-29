@@ -1,11 +1,6 @@
-//! LetRecovery 两端（PE端 / 正常系统端）共享核心库。
-//!
-//! 目标：逐步收纳两端重复的核心模块，消除复制粘贴。
-//! 当前已收纳：
-//! - wimlib DLL 兜底（内置 libwim-15.dll，运行时自动释放到 exe 目录）
-//!
-//! 后续计划收纳：镜像元数据类型 + XML 解析、wimlib FFI 封装等
-//! （见仓库 TESTING.md）。
+//! LetRecovery 正常系统端与 PE 端共享的策略、数据类型和 Windows 适配层。
+//! 镜像引擎保留原生错误域和操作阶段，安装交接与反馈共用受限日志投影。
+//! 端内负责资源持有、UI 和副作用编排；本库不依赖任一端。
 
 pub mod apply_capacity;
 pub mod backup_atomic_publish;

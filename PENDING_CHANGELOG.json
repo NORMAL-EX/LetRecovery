@@ -4,6 +4,22 @@
     {
       "zh-CN": "创建双系统时，如果所需缩减的空间（含预留和必要的暂存空间）达到或超过源分区总容量，程序会在缩卷前显示所需空间和源分区容量，提示减小新系统分区，而不是在安装后期报参数错误。",
       "en-US": "Dual-boot setup now checks the full shrink request, including reserve and any required staging space. If it would consume the entire source partition or more, setup shows both sizes and asks you to reduce the new partition size before shrinking instead of failing later with an invalid parameter error."
+    },
+    {
+      "zh-CN": "通过 PE 安装时，启动准备成功后即使复制诊断日志失败也能继续重启。镜像释放后可在新系统的 LetRecovery\\Logs\\LetRecovery-install.log 查看合并日志。",
+      "en-US": "Once PE setup is ready, a failure to copy diagnostic logs no longer prevents a restart. After the image is applied, look for the combined log at LetRecovery\\Logs\\LetRecovery-install.log on the new system."
+    },
+    {
+      "zh-CN": "修复了 PE 可能把普通写入错误误判为空间不足并再次格式化的问题。只有已按选择格式化、明确报告目标空间不足且还有更省空间的释放方式时才会重试。",
+      "en-US": "PE no longer mistakes a generic write error for a full disk. A retry with a more compact image mode requires an already authorized and completed format, a confirmed out-of-space error on the target, and another mode to try."
+    },
+    {
+      "zh-CN": "直接安装只等待目标分区已有的 BitLocker 解密任务，不会启动其他分区的解密。已解锁的加密分区可以直接继续安装。",
+      "en-US": "Direct installation now waits only for decryption already under way on the target. It no longer starts BitLocker decryption on other volumes. Unlocked encrypted targets can proceed directly."
+    },
+    {
+      "zh-CN": "减少启动时重复的硬件检测。安装、备份或扩容失败时立即显示提示，诊断摘要和可选上报在后台处理，慢网络不再让窗口等待。改进了脱敏和错误定位，避免把上一次安装或日志上传失败当成本次原因。",
+      "en-US": "Startup avoids repeated hardware scans. Installation, backup and expansion errors appear immediately while diagnostics and optional reports run in the background. Improved redaction and error selection keep earlier attempts and upload failures from obscuring the current problem."
     }
   ]
 }

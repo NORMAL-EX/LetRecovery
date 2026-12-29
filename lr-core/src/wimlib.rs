@@ -101,6 +101,7 @@ const WIMLIB_ITERATE_DIR_TREE_FLAG_RECURSIVE: c_int = 0x0000_0001;
 
 /// 常用错误码（wimlib 真实取值，有跳号）
 const WIMLIB_ERR_SUCCESS: c_int = 0;
+pub(crate) const WIMLIB_ERR_ABORTED_BY_PROGRESS: c_int = 76;
 pub const WIMLIB_ERR_INTEGRITY: c_int = 13;
 pub const WIMLIB_ERR_NOMEM: c_int = 39;
 const WIMLIB_ERR_PATH_DOES_NOT_EXIST: c_int = 49;
@@ -320,19 +321,24 @@ unsafe fn utf16_ptr_to_string(ptr: *const u16) -> Option<String> {
     if ptr.is_null() {
         return None;
     }
+    // The wimlib contract is a NUL-terminated string. Never truncate metadata
+    // at a guessed length or collapse distinct unpaired UTF-16 units to U+FFFD.
     let mut len = 0usize;
     while *ptr.add(len) != 0 {
         len += 1;
-        if len > 8192 {
-            break;
-        }
     }
-    if len == 0 {
+    let units = std::slice::from_raw_parts(ptr, len);
+    if units.is_empty() {
         return None;
     }
-    Some(String::from_utf16_lossy(std::slice::from_raw_parts(
-        ptr, len,
-    )))
+    Some(String::from_utf16(units).unwrap_or_else(|_| {
+        let mut raw = String::from("utf16-hex:");
+        use std::fmt::Write;
+        for unit in units {
+            write!(raw, "{unit:04X}").expect("writing to String");
+        }
+        raw
+    }))
 }
 
 unsafe fn read_u64(base: *const c_void, off: usize) -> u64 {
@@ -599,7 +605,7 @@ macro_rules! load_sym {
     ($lib:expr, $name:literal, $ty:ty) => {{
         let s: libloading::Symbol<$ty> = unsafe {
             $lib.get($name)
-                .map_err(|e| format!("符号 {} 解析失败: {}", String::from_utf8_lossy($name), e))?
+                .map_err(|e| format!("符号 {} 解析失败: {}", stringify!($ty), e))?
         };
         *s
     }};
@@ -689,17 +695,17 @@ impl Wimlib {
         }
     }
 
-    pub fn open_wim(&self, path: &str) -> Result<WimHandle<'_>, String> {
+    pub fn open_wim(&self, path: impl AsRef<Path>) -> Result<WimHandle<'_>, String> {
         self.open_wim_cancellable(path, None)
     }
 
     pub fn open_wim_cancellable(
         &self,
-        path: &str,
+        path: impl AsRef<Path>,
         cancel: Option<Arc<AtomicBool>>,
     ) -> Result<WimHandle<'_>, String> {
         VERIFY_GLOBAL_PROGRESS.store(0, Ordering::SeqCst);
-        let wpath = to_wide(path);
+        let wpath = path_to_wide(path.as_ref());
         let mut wim: WIMStruct = null_mut();
         let mut progress_ctx = Box::new(VerifyProgressCtx { cancel });
         // 注册校验进度回调（用于后续 verify 的进度上报）
@@ -769,8 +775,11 @@ impl<'a> WimHandle<'a> {
     }
 
     /// Reference exact resource-file paths without wildcard expansion.
-    pub fn reference_resource_files_exact(&self, paths: &[&str]) -> Result<(), String> {
-        let wide: Vec<Vec<u16>> = paths.iter().map(|path| to_wide(path)).collect();
+    pub fn reference_resource_files_exact(&self, paths: &[impl AsRef<Path>]) -> Result<(), String> {
+        let wide: Vec<Vec<u16>> = paths
+            .iter()
+            .map(|path| path_to_wide(path.as_ref()))
+            .collect();
         let ptrs: Vec<*const u16> = wide.iter().map(|v| v.as_ptr()).collect();
         let rc = unsafe {
             (self.lib.reference_resource_files)(self.wim, ptrs.as_ptr(), ptrs.len() as c_uint, 0, 0)
@@ -835,7 +844,7 @@ pub fn read_verified_backup_catalog(path: &Path) -> Result<BackupImageCatalog, S
     let library =
         Wimlib::new().map_err(|error| format!("captured image verifier unavailable: {error}"))?;
     let handle = library
-        .open_wim(&path.to_string_lossy())
+        .open_wim(path)
         .map_err(|error| format!("cannot reopen captured image: {error}"))?;
     handle
         .verify()
@@ -964,956 +973,45 @@ impl WimlibManager {
 
     /// 打开 WIM（不带进度）
     fn open(&self, path: &str) -> Result<WIMStruct, String> {
+        self.open_detailed(path).map_err(|e| e.to_string())
+    }
+
+    fn native_failure(&self, step: ApplyStep, code: i32) -> ApplyError {
+        let detail = unsafe { utf16_ptr_to_string((self.get_error_string)(code)) }
+            .unwrap_or_else(|| "wimlib did not provide a message".to_owned());
+        ApplyError::Wimlib { step, code, detail }
+    }
+
+    fn open_detailed(&self, path: &str) -> Result<WIMStruct, ApplyError> {
         let wpath = to_wide(path);
         let mut wim: WIMStruct = null_mut();
         let rc = unsafe { (self.open_wim)(wpath.as_ptr(), 0, &mut wim, None, null_mut()) };
         if rc != WIMLIB_ERR_SUCCESS {
-            return Err(self.error_message(rc));
+            return Err(self.native_failure(ApplyStep::Open, rc));
         }
         if wim.is_null() {
-            return Err("打开 WIM 失败：空句柄".to_string());
+            return Err(ApplyError::Setup {
+                engine: crate::WimEngine::Libwim,
+                step: ApplyStep::Open,
+                detail: "wimlib returned a null handle".into(),
+            });
         }
         if let Some(configure) = self.set_parallel_decompression {
             let (threads, max_memory) = parallel_decompression_policy();
             let rc = unsafe { configure(wim, threads, max_memory) };
             if rc != WIMLIB_ERR_SUCCESS {
                 unsafe { (self.free_wim)(wim) };
-                return Err(self.error_message(rc));
+                return Err(self.native_failure(ApplyStep::Configure, rc));
             }
         }
         Ok(wim)
     }
-
-    /// 以 WOF 紧凑文件释放镜像（“压缩释放”，需要 Windows 10 及以上的目标系统）。
-    pub fn apply_image_compact(
-        &self,
-        image_file: &str,
-        exact_resource_files: Option<&[PathBuf]>,
-        target_dir: &str,
-        index: u32,
-        mode: CompactMode,
-        progress_tx: Option<Sender<WimProgress>>,
-    ) -> Result<(), String> {
-        let resources = match exact_resource_files {
-            Some(files) if image_file.to_ascii_lowercase().ends_with(".swm") => Some(files),
-            _ => None,
-        };
-        self.apply_image_internal(
-            image_file,
-            resources,
-            target_dir,
-            index,
-            progress_tx,
-            None,
-            mode.extract_flag(),
-        )
-    }
-
-    /// 释放/应用镜像到目录（与 wimgapi::WimManager::apply_image 等价）
-    pub fn apply_image(
-        &self,
-        image_file: &str,
-        target_dir: &str,
-        index: u32,
-        progress_tx: Option<Sender<WimProgress>>,
-    ) -> Result<(), String> {
-        self.apply_image_cancellable(image_file, target_dir, index, progress_tx, None)
-    }
-
-    pub fn apply_image_cancellable(
-        &self,
-        image_file: &str,
-        target_dir: &str,
-        index: u32,
-        progress_tx: Option<Sender<WimProgress>>,
-        cancel: Option<Arc<AtomicBool>>,
-    ) -> Result<(), String> {
-        if image_file.to_lowercase().ends_with(".swm") {
-            let exact_resources =
-                crate::install_source_lock::enumerate_install_image_set(Path::new(image_file))?;
-            return self.apply_image_internal(
-                image_file,
-                Some(&exact_resources),
-                target_dir,
-                index,
-                progress_tx,
-                cancel,
-                0,
-            );
-        }
-        self.apply_image_internal(image_file, None, target_dir, index, progress_tx, cancel, 0)
-    }
-
-    /// Apply a split WIM using only an authenticated, ordered list of exact resource files.
-    /// No wildcard expansion is performed by wimlib.
-    pub fn apply_image_with_exact_swm_resources(
-        &self,
-        image_file: &str,
-        exact_resource_files: &[PathBuf],
-        target_dir: &str,
-        index: u32,
-        progress_tx: Option<Sender<WimProgress>>,
-    ) -> Result<(), String> {
-        self.apply_image_internal(
-            image_file,
-            Some(exact_resource_files),
-            target_dir,
-            index,
-            progress_tx,
-            None,
-            0,
-        )
-    }
-
-    // 镜像路径、可选卷名、目标目录、索引、进度、取消标志和解压选项各自独立，合并成结构体只会多一层转手。
-    #[allow(clippy::too_many_arguments)]
-    fn apply_image_internal(
-        &self,
-        image_file: &str,
-        exact_resource_files: Option<&[PathBuf]>,
-        target_dir: &str,
-        index: u32,
-        progress_tx: Option<Sender<WimProgress>>,
-        cancel: Option<Arc<AtomicBool>>,
-        extract_flags: c_int,
-    ) -> Result<(), String> {
-        if cancel
-            .as_ref()
-            .is_some_and(|cancel| cancel.load(Ordering::SeqCst))
-        {
-            return Err("操作已取消".to_owned());
-        }
-        let wim = self.open(image_file)?;
-        let _prio = HighPriorityGuard::new();
-
-        // 安装进度回调
-        let mut ctx = Box::new(ProgressCtx {
-            tx: progress_tx,
-            last: 255,
-            status_prefix: "释放镜像中",
-            cancel,
-        });
-        unsafe {
-            (self.register_progress)(
-                wim,
-                progress_callback,
-                &mut *ctx as *mut ProgressCtx as *mut c_void,
-            );
-        }
-
-        // SWM: reference only the exact paths selected by the caller or by the shared strict
-        // enumerator. Never let wimlib expand a directory glob behind the authenticated set.
-        if image_file.to_lowercase().ends_with(".swm") {
-            let exact_resource_files = exact_resource_files
-                .ok_or_else(|| "split WIM apply requires an exact resource list".to_owned())?;
-            if let Err(e) = self.reference_swm_exact(wim, image_file, exact_resource_files) {
-                unsafe { (self.free_wim)(wim) };
-                return Err(e);
-            }
-        }
-
-        let wtarget = to_wide(target_dir);
-        let rc =
-            unsafe { (self.extract_image)(wim, index as c_int, wtarget.as_ptr(), extract_flags) };
-        unsafe { (self.free_wim)(wim) };
-        drop(ctx);
-
-        if rc != WIMLIB_ERR_SUCCESS {
-            return Err(self.error_message(rc));
-        }
-        Ok(())
-    }
-
-    fn reference_swm_exact(
-        &self,
-        wim: WIMStruct,
-        first_part: &str,
-        exact_resource_files: &[PathBuf],
-    ) -> Result<(), String> {
-        if crate::install_source_lock::install_image_spans_share_directory(exact_resource_files) {
-            crate::install_source_lock::verify_exact_install_image_span_paths(
-                Path::new(first_part),
-                exact_resource_files,
-            )?;
-        } else {
-            // Scattered staging: the parts live on different volumes, so directory enumeration
-            // cannot describe the set. The caller's list is the authenticated manifest order and
-            // wimlib itself rejects parts with a foreign GUID, wrong part number or wrong count.
-            let first = exact_resource_files
-                .first()
-                .ok_or_else(|| "split WIM apply requires at least one resource file".to_owned())?;
-            let expected = std::fs::canonicalize(first)
-                .map_err(|error| format!("canonicalize first split WIM part: {error}"))?;
-            let actual = std::fs::canonicalize(first_part)
-                .map_err(|error| format!("canonicalize selected split WIM part: {error}"))?;
-            if expected != actual {
-                return Err(
-                    "the selected split WIM part is not the first authenticated part".into(),
-                );
-            }
-            if let Some(missing) = exact_resource_files.iter().find(|path| !path.is_file()) {
-                return Err(format!("split WIM part is missing: {}", missing.display()));
-            }
-        }
-        if exact_resource_files.len() <= 1 {
-            return Ok(());
-        }
-        let wide = exact_resource_files[1..]
-            .iter()
-            .map(|path| to_wide(&path.to_string_lossy()))
-            .collect::<Vec<_>>();
-        let paths = wide.iter().map(|path| path.as_ptr()).collect::<Vec<_>>();
-        let rc = unsafe {
-            (self.reference_resource_files)(wim, paths.as_ptr(), paths.len() as c_uint, 0, 0)
-        };
-        if rc != WIMLIB_ERR_SUCCESS {
-            return Err(self.error_message(rc));
-        }
-        Ok(())
-    }
-
-    fn reference_swm_enumerated(&self, wim: WIMStruct, first_part: &str) -> Result<(), String> {
-        let exact_resources =
-            crate::install_source_lock::enumerate_install_image_set(Path::new(first_part))?;
-        self.reference_swm_exact(wim, first_part, &exact_resources)
-    }
-
-    /// 捕获/备份目录到 WIM/ESD（compression：2=LZX 普通 WIM；3=LZMS 走 solid=ESD）
-    /// 若目标文件已存在则追加镜像（overwrite）。
-    pub fn capture_image(
-        &self,
-        source_dir: &str,
-        image_file: &str,
-        name: &str,
-        description: &str,
-        compression: u32,
-        progress_tx: Option<Sender<WimProgress>>,
-    ) -> Result<(), String> {
-        let append = Path::new(image_file).exists();
-        let _prio = HighPriorityGuard::new();
-
-        let wim = if append {
-            self.open(image_file)?
-        } else {
-            let mut w: WIMStruct = null_mut();
-            let ctype = if compression == 3 {
-                WIMLIB_COMPRESSION_TYPE_LZMS
-            } else if compression == 0 {
-                WIMLIB_COMPRESSION_TYPE_NONE
-            } else {
-                WIMLIB_COMPRESSION_TYPE_LZX
-            };
-            let rc = unsafe { (self.create_new_wim)(ctype, &mut w) };
-            if rc != WIMLIB_ERR_SUCCESS {
-                return Err(self.error_message(rc));
-            }
-            w
-        };
-
-        let mut ctx = Box::new(ProgressCtx {
-            tx: progress_tx,
-            last: 255,
-            status_prefix: "备份镜像中",
-            cancel: None,
-        });
-        unsafe {
-            (self.register_progress)(
-                wim,
-                progress_callback,
-                &mut *ctx as *mut ProgressCtx as *mut c_void,
-            );
-        }
-
-        let result = (|| {
-            // 添加镜像（使用 Windows 默认捕获配置排除 pagefile 等）
-            let wsource = to_wide(source_dir);
-            let wname = to_wide(name);
-            let rc = unsafe {
-                (self.add_image)(
-                    wim,
-                    wsource.as_ptr(),
-                    if name.is_empty() {
-                        null_mut()
-                    } else {
-                        wname.as_ptr()
-                    },
-                    null_mut(),
-                    WIMLIB_ADD_FLAG_WINCONFIG,
-                )
-            };
-            if rc != WIMLIB_ERR_SUCCESS {
-                return Err(self.error_message(rc));
-            }
-            if !description.is_empty() {
-                let mut info = WimInfo::default();
-                let rc = unsafe { (self.get_wim_info)(wim, &mut info) };
-                if rc != WIMLIB_ERR_SUCCESS || info.image_count == 0 {
-                    return Err(if rc == WIMLIB_ERR_SUCCESS {
-                        "captured WIM contains no image to describe".to_owned()
-                    } else {
-                        self.error_message(rc)
-                    });
-                }
-                let property_name = to_wide("DESCRIPTION");
-                let property_value = to_wide(description);
-                let rc = unsafe {
-                    (self.set_image_property)(
-                        wim,
-                        info.image_count as c_int,
-                        property_name.as_ptr(),
-                        property_value.as_ptr(),
-                    )
-                };
-                if rc != WIMLIB_ERR_SUCCESS {
-                    return Err(self.error_message(rc));
-                }
-            }
-
-            let solid = compression == 3;
-            if append {
-                let flags = if solid { WIMLIB_WRITE_FLAG_SOLID } else { 0 };
-                let rc = unsafe { (self.overwrite)(wim, flags, optimal_threads()) };
-                if rc != WIMLIB_ERR_SUCCESS {
-                    return Err(self.error_message(rc));
-                }
-            } else {
-                let wpath = to_wide(image_file);
-                let flags = if solid {
-                    WIMLIB_WRITE_FLAG_SOLID | WIMLIB_WRITE_FLAG_REBUILD
-                } else {
-                    0
-                };
-                let rc = unsafe {
-                    (self.write)(
-                        wim,
-                        wpath.as_ptr(),
-                        WIMLIB_ALL_IMAGES,
-                        flags,
-                        optimal_threads(),
-                    )
-                };
-                if rc != WIMLIB_ERR_SUCCESS {
-                    return Err(self.error_message(rc));
-                }
-            }
-            Ok(())
-        })();
-
-        unsafe { (self.free_wim)(wim) };
-        drop(ctx);
-        result
-    }
-
-    /// 往**已存在** WIM 的第 `image` 个镜像注入一个本地文件，再覆盖写回（wimlib_overwrite）。
-    ///
-    /// - `wim_path`：要修改的 WIM 文件路径
-    /// - `image`：镜像序号（1 起；PE 的 boot.wim 通常注入第 1 个可引导镜像）
-    /// - `src_file`：本地源文件路径
-    /// - `dest_in_wim`：镜像内目标绝对路径（如 `"\\LR_BitLockerKeys.txt"`）
-    ///
-    /// 用途：把 BitLocker 恢复密钥文件打包进 PE 的 boot.wim，使 PE 启动后可直接读取。
-    pub fn add_file_to_image(
-        &self,
-        wim_path: &str,
-        image: i32,
-        src_file: &str,
-        dest_in_wim: &str,
-    ) -> Result<(), String> {
-        let wim = self.open(wim_path)?;
-        let result = (|| {
-            let wsrc = to_wide(src_file);
-            let wdest = to_wide(dest_in_wim);
-            let cmd = WimlibUpdateCommandAdd {
-                op: WIMLIB_UPDATE_OP_ADD,
-                add: WimlibAddCommand {
-                    fs_source_path: wsrc.as_ptr(),
-                    wim_target_path: wdest.as_ptr(),
-                    config_file: std::ptr::null(),
-                    add_flags: 0,
-                },
-            };
-            let rc = unsafe {
-                (self.update_image)(
-                    wim,
-                    image as c_int,
-                    &cmd as *const WimlibUpdateCommandAdd as *const c_void,
-                    1,
-                    0,
-                )
-            };
-            if rc != WIMLIB_ERR_SUCCESS {
-                return Err(self.error_message(rc));
-            }
-            let rc = unsafe { (self.overwrite)(wim, 0, optimal_threads()) };
-            if rc != WIMLIB_ERR_SUCCESS {
-                return Err(self.error_message(rc));
-            }
-            Ok(())
-        })();
-        unsafe { (self.free_wim)(wim) };
-        result
-    }
-
-    /// 把已有 WIM 分割为 SWM 分卷
-    pub fn split_wim(
-        &self,
-        wim_path: &str,
-        swm_path: &str,
-        part_size_mb: u64,
-    ) -> Result<(), String> {
-        let wim = self.open(wim_path)?;
-        let _prio = HighPriorityGuard::new();
-        let wswm = to_wide(swm_path);
-        let part_size = part_size_mb.saturating_mul(1024 * 1024);
-        let rc = unsafe { (self.split)(wim, wswm.as_ptr(), part_size, 0) };
-        unsafe { (self.free_wim)(wim) };
-        if rc != WIMLIB_ERR_SUCCESS {
-            return Err(self.error_message(rc));
-        }
-        Ok(())
-    }
-
-    /// 读取镜像信息（解析 wimlib 提供的 XML）
-    pub fn get_image_info(&self, image_file: &str) -> Result<Vec<ImageInfo>, String> {
-        let wim = self.open(image_file)?;
-        let mut buf: *mut c_void = null_mut();
-        let mut size: usize = 0;
-        let rc = unsafe { (self.get_xml_data)(wim, &mut buf, &mut size) };
-        if rc != WIMLIB_ERR_SUCCESS || buf.is_null() || size == 0 {
-            unsafe { (self.free_wim)(wim) };
-            return Err(self.error_message(rc));
-        }
-        // XML 为 UTF-16LE（带 BOM），size 为字节数
-        let xml = unsafe {
-            let bytes = std::slice::from_raw_parts(buf as *const u8, size);
-            decode_utf16le(bytes)
-        };
-        unsafe { (self.free_wim)(wim) };
-
-        let images = parse_image_info_from_xml(&xml);
-        if images.is_empty() {
-            return Err("未解析到镜像信息".to_string());
-        }
-        Ok(images)
-    }
-
-    /// 判断镜像某卷是否包含指定路径（替代挂载查目录结构）。
-    /// 用 iterate_dir_tree 的返回码判断：成功=存在，PATH_DOES_NOT_EXIST=不存在。
-    pub fn image_contains_path(
-        &self,
-        image_file: &str,
-        index: u32,
-        path_in_image: &str,
-    ) -> Result<bool, String> {
-        let wim = self.open(image_file)?;
-        if image_file.to_ascii_lowercase().ends_with(".swm") {
-            if let Err(error) = self.reference_swm_enumerated(wim, image_file) {
-                unsafe { (self.free_wim)(wim) };
-                return Err(error);
-            }
-        }
-        let wpath = to_wide(path_in_image);
-        let rc = unsafe {
-            (self.iterate_dir_tree)(
-                wim,
-                index as c_int,
-                wpath.as_ptr(),
-                0,
-                noop_iterate_cb,
-                null_mut(),
-            )
-        };
-        unsafe { (self.free_wim)(wim) };
-        if rc == WIMLIB_ERR_SUCCESS {
-            Ok(true)
-        } else if rc == WIMLIB_ERR_PATH_DOES_NOT_EXIST {
-            Ok(false)
-        } else {
-            Err(self.error_message(rc))
-        }
-    }
-
-    /// 校验镜像是否为有效 Windows 系统（检查 \Windows\System32\ntdll.dll 是否存在）
-    pub fn verify_windows_image(&self, image_file: &str, index: u32) -> Result<bool, String> {
-        self.image_contains_path(image_file, index, "\\Windows\\System32\\ntdll.dll")
-    }
-
-    /// 一次打开、批量判断镜像某卷是否包含其中任意一条路径（任一命中即 true）。
-    /// 仅读元数据资源、不挂载，适合廉价探测内置应答文件等，避免多次开关 WIM。
-    pub fn image_contains_any_path(
-        &self,
-        image_file: &str,
-        index: u32,
-        paths: &[&str],
-    ) -> Result<bool, String> {
-        let wim = self.open(image_file)?;
-        if image_file.to_ascii_lowercase().ends_with(".swm") {
-            if let Err(error) = self.reference_swm_enumerated(wim, image_file) {
-                unsafe { (self.free_wim)(wim) };
-                return Err(error);
-            }
-        }
-        let mut found = false;
-        for p in paths {
-            let wpath = to_wide(p);
-            let rc = unsafe {
-                (self.iterate_dir_tree)(
-                    wim,
-                    index as c_int,
-                    wpath.as_ptr(),
-                    0,
-                    noop_iterate_cb,
-                    null_mut(),
-                )
-            };
-            if rc == WIMLIB_ERR_SUCCESS {
-                found = true;
-                break;
-            } else if rc == WIMLIB_ERR_PATH_DOES_NOT_EXIST {
-                continue;
-            } else {
-                unsafe { (self.free_wim)(wim) };
-                return Err(self.error_message(rc));
-            }
-        }
-        unsafe { (self.free_wim)(wim) };
-        Ok(found)
-    }
-
-    /// 从镜像中仅提取若干路径到目标目录（用于离线读取 ntdll.dll 版本等）
-    pub fn extract_paths(
-        &self,
-        image_file: &str,
-        index: u32,
-        target_dir: &str,
-        paths: &[&str],
-    ) -> Result<(), String> {
-        let wim = self.open(image_file)?;
-        if image_file.to_ascii_lowercase().ends_with(".swm") {
-            if let Err(error) = self.reference_swm_enumerated(wim, image_file) {
-                unsafe { (self.free_wim)(wim) };
-                return Err(error);
-            }
-        }
-        let wtarget = to_wide(target_dir);
-        let wpaths: Vec<Vec<u16>> = paths.iter().map(|p| to_wide(p)).collect();
-        let ptrs: Vec<*const u16> = wpaths.iter().map(|v| v.as_ptr()).collect();
-        let rc = unsafe {
-            (self.extract_paths)(
-                wim,
-                index as c_int,
-                wtarget.as_ptr(),
-                ptrs.as_ptr(),
-                ptrs.len(),
-                0,
-            )
-        };
-        unsafe { (self.free_wim)(wim) };
-        if rc != WIMLIB_ERR_SUCCESS {
-            return Err(self.error_message(rc));
-        }
-        Ok(())
-    }
 }
 
-// 同上：不在 Drop 中调用 wimlib_global_cleanup。
-
-/// UTF-16LE 字节数组（可能带 BOM）解码为 String
-fn decode_utf16le(data: &[u8]) -> String {
-    let start = if data.len() >= 2 && data[0] == 0xFF && data[1] == 0xFE {
-        2
-    } else {
-        0
-    };
-    let mut units = Vec::with_capacity((data.len() - start) / 2);
-    let mut i = start;
-    while i + 1 < data.len() {
-        units.push(u16::from_le_bytes([data[i], data[i + 1]]));
-        i += 2;
-    }
-    while units.last() == Some(&0) {
-        units.pop();
-    }
-    String::from_utf16_lossy(&units)
-}
-
+use crate::wim_engine::{ApplyError, ApplyStep};
+mod apply;
+mod archive;
+mod update;
+pub use update::WimImageListing;
 #[cfg(test)]
-mod cancellation_tests {
-    use super::*;
-
-    #[test]
-    fn apply_progress_callback_aborts_when_cancelled_even_without_progress_info() {
-        let cancel = Arc::new(AtomicBool::new(true));
-        let mut context = ProgressCtx {
-            tx: None,
-            last: 255,
-            status_prefix: "test",
-            cancel: Some(cancel),
-        };
-        let status = unsafe {
-            progress_callback(
-                progress_msg::EXTRACT_STREAMS,
-                std::ptr::null(),
-                &mut context as *mut ProgressCtx as *mut c_void,
-            )
-        };
-        assert_eq!(status, WIMLIB_PROGRESS_STATUS_ABORT);
-    }
-
-    #[test]
-    fn verify_progress_callback_aborts_when_cancelled_even_without_progress_info() {
-        let cancel = Arc::new(AtomicBool::new(true));
-        let mut context = VerifyProgressCtx {
-            cancel: Some(cancel),
-        };
-        let status = unsafe {
-            verify_progress_callback(
-                progress_msg::VERIFY_STREAMS,
-                std::ptr::null(),
-                &mut context as *mut VerifyProgressCtx as *mut c_void,
-            )
-        };
-        assert_eq!(status, WIMLIB_PROGRESS_STATUS_ABORT);
-    }
-
-    #[test]
-    fn parallel_memory_budget_uses_quarter_of_current_availability() {
-        assert_eq!(parallel_memory_budget_from_available(4 * 1024), 1024);
-    }
-
-    #[test]
-    fn parallel_memory_budget_never_reenables_library_auto_mode() {
-        assert_eq!(parallel_memory_budget_from_available(0), 1);
-    }
-
-    #[test]
-    fn parallel_memory_budget_is_capped_at_two_gibibytes() {
-        assert_eq!(
-            parallel_memory_budget_from_available(128 * 1024 * 1024 * 1024),
-            PARALLEL_MEMORY_LIMIT
-        );
-    }
-
-    #[test]
-    fn constrained_memory_selects_the_documented_serial_path() {
-        assert_eq!(
-            parallel_decompression_policy_from_available(24, PARALLEL_MIN_AVAILABLE_MEMORY - 1),
-            (1, (PARALLEL_MIN_AVAILABLE_MEMORY - 1) / 4)
-        );
-    }
-
-    #[test]
-    fn sufficient_memory_keeps_the_detected_worker_count() {
-        assert_eq!(
-            parallel_decompression_policy_from_available(24, 8 * 1024 * 1024 * 1024),
-            (24, PARALLEL_MEMORY_LIMIT)
-        );
-    }
-}
-
-// ============================================================================
-// 增量升级：PE 镜像逐文件清单与补丁（wimlib_iterate_dir_tree / wimlib_update_image）
-// ============================================================================
-
-const WIMLIB_UPDATE_OP_DELETE: c_int = 1;
-const WIMLIB_DELETE_FLAG_RECURSIVE: c_int = 0x0000_0002;
-/// 写出完成前对输出文件执行 fsync（FlushFileBuffers），随后的原子替换才有持久化意义。
-const WIMLIB_WRITE_FLAG_FSYNC: c_int = 0x0000_0020;
-const WIMLIB_FILE_ATTRIBUTE_DIRECTORY: u32 = 0x0000_0010;
-const WIMLIB_FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
-
-// `struct wimlib_dir_entry`（wimlib.h 1.14.x）在 x86-64 Windows 上的字段偏移：
-// filename 0、dos_name 8、full_path 16、depth 24、security_descriptor 32、
-// security_descriptor_size 40、attributes 48、reparse_tag 52、num_links 56、num_named_streams 60、
-// hard_link_group_id 64、三个 wimlib_timespec（_WIN64 下为 int64 秒 + int32 纳秒，各 16 字节）
-// 72/88/104、unix_* 120..136、wimlib_object_id 136..200、*_time_high/reserved2 200..216、
-// reserved[4] 216..248，柔性数组 streams[] 自 248 起；streams[0] 恒为未命名数据流。
-// `struct wimlib_stream_entry` 的 resource 位于 8；`struct wimlib_resource_entry` 的
-// uncompressed_size 位于 0、sha1_hash[20] 位于 24。全部字段均为指针、size_t 或定长整数，
-// 已用同版本 wimlib.h 的 offsetof 实测核对，不含 LLP64/LP64 不同宽度的 long。
-const DIR_ENTRY_FULL_PATH: usize = 16;
-const DIR_ENTRY_ATTRIBUTES: usize = 48;
-const DIR_ENTRY_REPARSE_TAG: usize = 52;
-const DIR_ENTRY_NUM_NAMED_STREAMS: usize = 60;
-const DIR_ENTRY_STREAMS: usize = 248;
-const STREAM_ENTRY_RESOURCE: usize = 8;
-const RESOURCE_ENTRY_SHA1: usize = 24;
-
-/// `struct wimlib_delete_command`
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct WimlibDeleteCommand {
-    wim_path: *const u16,
-    delete_flags: c_int,
-}
-
-/// `struct wimlib_update_command` 的联合体（rename 与 add 同为 32 字节，未使用）。
-#[repr(C)]
-#[derive(Clone, Copy)]
-union WimlibUpdatePayload {
-    add: WimlibAddCommand,
-    delete: WimlibDeleteCommand,
-}
-
-/// 通用 `struct wimlib_update_command`：enum op 之后对齐到 8，联合体占 32 字节，共 40 字节。
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct WimlibUpdateCommand {
-    op: c_int,
-    payload: WimlibUpdatePayload,
-}
-
-const _: () = {
-    assert!(std::mem::size_of::<WimlibAddCommand>() == 32);
-    assert!(std::mem::size_of::<WimlibUpdateCommandAdd>() == 40);
-    assert!(std::mem::size_of::<WimlibDeleteCommand>() == 16);
-    assert!(std::mem::size_of::<WimlibUpdateCommand>() == 40);
-    assert!(std::mem::offset_of!(WimlibUpdateCommand, payload) == 8);
-    assert!(std::mem::size_of::<WimInfo>() == 88);
-};
-
-/// 镜像目录树的逐项清单（不含根目录），路径统一为 `/` 分隔的相对路径。
-pub struct WimImageListing {
-    pub image_count: u32,
-    pub boot_index: u32,
-    pub entries: Vec<crate::update_manifest::ImageEntry>,
-}
-
-struct ImageListingContext {
-    entries: Vec<crate::update_manifest::ImageEntry>,
-    failure: Option<String>,
-}
-
-fn normalize_image_path(path: &str) -> String {
-    path.replace('\\', "/").trim_matches('/').to_owned()
-}
-
-fn image_path_for_wimlib(path: &str) -> String {
-    format!("\\{}", path.replace('/', "\\"))
-}
-
-/// 严格读取以 NUL 结尾的 UTF-16；非法代理项不能被有损替换，否则清单会把两个不同名字视为同一路径。
-unsafe fn utf16_ptr_to_string_strict(ptr: *const u16) -> Result<String, String> {
-    if ptr.is_null() {
-        return Err("wimlib 返回空路径".to_string());
-    }
-    let mut length = 0usize;
-    while *ptr.add(length) != 0 {
-        length += 1;
-        if length > 32_767 {
-            return Err("wimlib 返回的路径没有结束符".to_string());
-        }
-    }
-    String::from_utf16(std::slice::from_raw_parts(ptr, length))
-        .map_err(|_| "路径不是有效的 UTF-16".to_string())
-}
-
-unsafe extern "C" fn image_listing_callback(dentry: *const c_void, ctx: *mut c_void) -> c_int {
-    use crate::update_manifest::{ImageEntry, ImageEntryKind};
-    let context = ctx as *mut ImageListingContext;
-    let outcome = catch_unwind(AssertUnwindSafe(|| {
-        let base = dentry as *const u8;
-        let full_path =
-            std::ptr::read_unaligned(base.add(DIR_ENTRY_FULL_PATH) as *const *const u16);
-        let attributes = std::ptr::read_unaligned(base.add(DIR_ENTRY_ATTRIBUTES) as *const u32);
-        let reparse_tag = std::ptr::read_unaligned(base.add(DIR_ENTRY_REPARSE_TAG) as *const u32);
-        let named_streams =
-            std::ptr::read_unaligned(base.add(DIR_ENTRY_NUM_NAMED_STREAMS) as *const u32);
-        let resource = base.add(DIR_ENTRY_STREAMS + STREAM_ENTRY_RESOURCE);
-        let size = std::ptr::read_unaligned(resource as *const u64);
-        let sha1 = std::slice::from_raw_parts(resource.add(RESOURCE_ENTRY_SHA1), 20);
-        let (path, name_error) = match utf16_ptr_to_string_strict(full_path) {
-            Ok(path) => (normalize_image_path(&path), None),
-            Err(error) => (
-                normalize_image_path(&utf16_ptr_to_string(full_path).unwrap_or_default()),
-                Some(error),
-            ),
-        };
-        if path.is_empty() {
-            return; // 镜像根目录
-        }
-        let kind = if let Some(error) = name_error {
-            ImageEntryKind::Unsupported(error)
-        } else if attributes & WIMLIB_FILE_ATTRIBUTE_REPARSE_POINT != 0 || reparse_tag != 0 {
-            ImageEntryKind::Unsupported(format!("reparse point 0x{reparse_tag:08x}"))
-        } else if named_streams != 0 {
-            ImageEntryKind::Unsupported(format!("{named_streams} named data stream(s)"))
-        } else if attributes & WIMLIB_FILE_ATTRIBUTE_DIRECTORY != 0 {
-            ImageEntryKind::Directory
-        } else {
-            ImageEntryKind::File {
-                size,
-                sha1: sha1.iter().map(|byte| format!("{byte:02x}")).collect(),
-            }
-        };
-        (*context).entries.push(ImageEntry {
-            path,
-            attributes,
-            kind,
-        });
-    }));
-    match outcome {
-        Ok(()) => 0,
-        Err(_) => {
-            (*context).failure = Some("读取镜像目录树时回调异常".to_string());
-            // 非零返回值让 wimlib 立即停止遍历并原样返回该值。
-            1
-        }
-    }
-}
-
-impl WimlibManager {
-    /// 只读枚举镜像 `image` 的完整目录树：每个目录、普通文件的大小与 WIM 自带 SHA-1，
-    /// 以及无法安全补丁的项（重解析点、命名数据流、非法名称）。
-    pub fn list_image_entries(
-        &self,
-        image_file: &str,
-        image: i32,
-    ) -> Result<WimImageListing, String> {
-        let wim = self.open(image_file)?;
-        let result = (|| {
-            let mut info = WimInfo::default();
-            let rc = unsafe { (self.get_wim_info)(wim, &mut info) };
-            if rc != WIMLIB_ERR_SUCCESS {
-                return Err(self.error_message(rc));
-            }
-            if image < 1 || image as u32 > info.image_count {
-                return Err(format!(
-                    "镜像序号 {image} 超出范围（共 {} 个镜像）",
-                    info.image_count
-                ));
-            }
-            let mut context = ImageListingContext {
-                entries: Vec::new(),
-                failure: None,
-            };
-            let root = to_wide("\\");
-            let rc = unsafe {
-                (self.iterate_dir_tree)(
-                    wim,
-                    image as c_int,
-                    root.as_ptr(),
-                    WIMLIB_ITERATE_DIR_TREE_FLAG_RECURSIVE,
-                    image_listing_callback,
-                    &mut context as *mut ImageListingContext as *mut c_void,
-                )
-            };
-            if let Some(failure) = context.failure {
-                return Err(failure);
-            }
-            if rc != WIMLIB_ERR_SUCCESS {
-                return Err(self.error_message(rc));
-            }
-            Ok(WimImageListing {
-                image_count: info.image_count,
-                boot_index: info.boot_index,
-                entries: context.entries,
-            })
-        })();
-        unsafe { (self.free_wim)(wim) };
-        result
-    }
-
-    /// 以只读打开 `source_wim`，在内存中对镜像 `image` 依次执行补丁计划的删除、建目录和
-    /// 添加/替换文件命令，再用相同压缩格式写出到**新的** `output_wim`（保留启动索引与
-    /// 镜像元数据，未改动的资源按原压缩数据直接复制）。源 WIM 不会被修改。
-    ///
-    /// `file_sources[i]` 是 `plan.add_files[i]` 的本地内容文件；`empty_directory` 是用于
-    /// 创建空目录的本地空目录。ADD 命令按 wimlib 1.7+ 的默认语义替换已存在的非目录文件。
-    pub fn write_patched_image(
-        &self,
-        source_wim: &str,
-        image: i32,
-        plan: &crate::update_manifest::ImagePatchPlan,
-        file_sources: &[PathBuf],
-        empty_directory: &Path,
-        output_wim: &str,
-    ) -> Result<(), String> {
-        if file_sources.len() != plan.add_files.len() {
-            return Err("补丁文件来源数量与计划不一致".to_string());
-        }
-        let wim = self.open(source_wim)?;
-        let result = (|| {
-            // 所有宽字符串必须存活到 wimlib_update_image 返回；Vec 移动不会移动其堆缓冲区。
-            let mut strings: Vec<Vec<u16>> = Vec::new();
-            let mut commands: Vec<WimlibUpdateCommand> = Vec::with_capacity(
-                plan.delete.len() + plan.add_directories.len() + plan.add_files.len(),
-            );
-            for delete in &plan.delete {
-                let path = to_wide(&image_path_for_wimlib(&delete.path));
-                commands.push(WimlibUpdateCommand {
-                    op: WIMLIB_UPDATE_OP_DELETE,
-                    payload: WimlibUpdatePayload {
-                        delete: WimlibDeleteCommand {
-                            wim_path: path.as_ptr(),
-                            delete_flags: if delete.recursive {
-                                WIMLIB_DELETE_FLAG_RECURSIVE
-                            } else {
-                                0
-                            },
-                        },
-                    },
-                });
-                strings.push(path);
-            }
-            let empty = path_to_wide(empty_directory);
-            let additions = plan
-                .add_directories
-                .iter()
-                .map(|directory| (empty.clone(), directory.as_str()))
-                .chain(
-                    plan.add_files
-                        .iter()
-                        .zip(file_sources)
-                        .map(|(file, source)| (path_to_wide(source), file.path())),
-                );
-            for (source, target) in additions {
-                let target = to_wide(&image_path_for_wimlib(target));
-                commands.push(WimlibUpdateCommand {
-                    op: WIMLIB_UPDATE_OP_ADD,
-                    payload: WimlibUpdatePayload {
-                        add: WimlibAddCommand {
-                            fs_source_path: source.as_ptr(),
-                            wim_target_path: target.as_ptr(),
-                            config_file: std::ptr::null(),
-                            add_flags: 0,
-                        },
-                    },
-                });
-                strings.push(source);
-                strings.push(target);
-            }
-            if !commands.is_empty() {
-                let rc = unsafe {
-                    (self.update_image)(
-                        wim,
-                        image as c_int,
-                        commands.as_ptr() as *const c_void,
-                        commands.len(),
-                        0,
-                    )
-                };
-                if rc != WIMLIB_ERR_SUCCESS {
-                    return Err(self.error_message(rc));
-                }
-            }
-            let output = to_wide(output_wim);
-            let rc = unsafe {
-                (self.write)(
-                    wim,
-                    output.as_ptr(),
-                    WIMLIB_ALL_IMAGES,
-                    WIMLIB_WRITE_FLAG_FSYNC,
-                    optimal_threads(),
-                )
-            };
-            drop(strings);
-            if rc != WIMLIB_ERR_SUCCESS {
-                return Err(self.error_message(rc));
-            }
-            Ok(())
-        })();
-        unsafe { (self.free_wim)(wim) };
-        result
-    }
-}
+mod tests;

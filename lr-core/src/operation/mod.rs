@@ -12,10 +12,11 @@ pub use checkpoint::{
     CheckpointStore, OperationCheckpoint, OperationJournal, OperationKind, OperationStatus,
     StepDefinition, StepStatus, StepTransition, TargetFingerprint, CHECKPOINT_SCHEMA_VERSION,
 };
-pub use error::{OperationError, OperationErrorKind};
+pub use error::{Failure, OperationError, OperationErrorKind, Recovery};
 pub use retry::{
     run_with_retry, RetryDecision, RetryPolicy, RetrySafety, RetrySleeper, ThreadSleeper,
 };
+pub(crate) use support::{diagnostic_text, restrict_private_blocks};
 pub use support::{
     redact_log_text, SupportAttachment, SupportBundle, SupportBundleBuilder,
     SupportOperationSummary,

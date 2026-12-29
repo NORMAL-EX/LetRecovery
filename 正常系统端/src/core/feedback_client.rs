@@ -1,45 +1,91 @@
 //! 自动错误报告客户端。只上传 [`lr_core::feedback::build_report`] 提取的摘要，同一问题
-//! 24 小时内只发送一次；网络请求在后台线程执行，界面最多等待调用方给定的时间。
+//! 24 小时内只发送一次；后台线程确认落盘并生成单份快照，界面只轮询本次通道。
 
 use anyhow::{Context, Result};
+use lr_core::feedback::FeedbackReport;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+use std::sync::{mpsc::Receiver, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const FEEDBACK_URL: &str = lr_core::branding::FEEDBACK_URL;
 const RESEND_AFTER_SECS: u64 = 24 * 60 * 60;
 const MAX_REMEMBERED: usize = 64;
 
-/// 读取日志、生成摘要并上传。最多等待 `wait`；超时后上传在后台继续，结果写入日志。
-/// 返回 `None` 表示还没有结果。
-pub fn send_error_report(log_path: &Path, stage: &str, wait: Duration) -> Option<Result<String>> {
+/// A receiver belongs to exactly one error dialog. The worker never holds an HWND.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum FeedbackUpdate {
+    Ready {
+        path: PathBuf,
+        summary: Option<String>,
+    },
+    Unavailable,
+    Sent(String),
+}
+
+pub(crate) fn start(automatic: bool) -> Result<Receiver<FeedbackUpdate>> {
+    // Queue before returning control to the next task. No probing, reads, sync or network on UI.
+    let barrier = crate::utils::logger::LogManager::begin_barrier()?;
+    spawn(
+        automatic,
+        move || {
+            let snapshot = barrier.confirm()?;
+            Ok((snapshot.path().to_owned(), snapshot.read_text()?))
+        },
+        upload_log,
+    )
+}
+
+fn spawn(
+    automatic: bool,
+    read: impl FnOnce() -> Result<(PathBuf, String)> + Send + 'static,
+    upload: impl FnOnce(&FeedbackReport) -> Result<String> + Send + 'static,
+) -> Result<Receiver<FeedbackUpdate>> {
     let (sender, receiver) = std::sync::mpsc::channel();
-    let log_path = log_path.to_path_buf();
-    let stage = stage.to_owned();
-    std::thread::spawn(move || {
-        let result = upload_from_log_file(&log_path, &stage);
-        match &result {
-            Ok(ticket) => log::info!("[FEEDBACK] 错误报告已发送: {ticket}"),
-            Err(error) => log::warn!("[FEEDBACK] 错误报告发送失败: {error:#}"),
-        }
-        let _ = sender.send(result);
-    });
-    receiver.recv_timeout(wait).ok()
+    std::thread::Builder::new()
+        .name("feedback".into())
+        .spawn(move || {
+            let (path, text) = match read() {
+                Ok(snapshot) => snapshot,
+                Err(_) => {
+                    log::warn!(
+                        "event=diagnostics.snapshot_failed endpoint=desktop purpose=feedback"
+                    );
+                    let _ = sender.send(FeedbackUpdate::Unavailable);
+                    return;
+                }
+            };
+            let report = lr_core::feedback::build_report(&text, env!("BUILD_VERSION"), "normal");
+            drop(text);
+            let _ = sender.send(FeedbackUpdate::Ready {
+                path,
+                summary: report.as_ref().and_then(FeedbackReport::summary),
+            });
+            if let Some(report) = report.filter(|_| automatic) {
+                match upload(&report) {
+                    Ok(ticket) => {
+                        log::info!("event=feedback.sent ticket={ticket}");
+                        let _ = sender.send(FeedbackUpdate::Sent(ticket));
+                    }
+                    Err(_) => log::warn!("event=feedback.upload_failed manual_log=available"),
+                }
+            }
+        })?;
+    Ok(receiver)
 }
 
-fn upload_from_log_file(log_path: &Path, stage: &str) -> Result<String> {
-    let bytes = std::fs::read(log_path).with_context(|| format!("read {}", log_path.display()))?;
-    upload_log(&String::from_utf8_lossy(&bytes), stage)
-}
-
-pub fn upload_log(log: &str, stage: &str) -> Result<String> {
-    let report = lr_core::feedback::build_report(log, env!("BUILD_VERSION"), stage)
-        .context("日志中没有可以报告的错误")?;
+fn upload_log(report: &FeedbackReport) -> Result<String> {
+    // Previous dialogs can finish after dismissal. Serialize the check/send/remember
+    // transaction on background workers so simultaneous reports share a ticket.
+    static UPLOAD: Mutex<()> = Mutex::new(());
+    let _guard = UPLOAD
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some(ticket) = recently_sent(&report.fingerprint) {
-        log::info!("[FEEDBACK] 同一问题 24 小时内已经报告过，沿用编号 {ticket}");
+        log::info!("event=feedback.reused ticket={ticket}");
         return Ok(ticket);
     }
-    let body = serde_json::to_vec(&report)?;
+    let body = serde_json::to_vec(report)?;
     let ticket = post_report(&body)?;
     remember_sent(&report.fingerprint, &ticket);
     Ok(ticket)
@@ -85,15 +131,17 @@ fn send_once(client: &reqwest::blocking::Client, body: &[u8]) -> Result<String> 
     value
         .get("ticket_id")
         .and_then(|value| value.as_str())
-        .filter(|ticket| {
-            !ticket.is_empty()
-                && ticket.len() <= 64
-                && ticket
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '-')
-        })
+        .filter(|ticket| valid_ticket(ticket))
         .map(str::to_owned)
         .ok_or_else(|| anyhow::anyhow!("feedback response omitted ticket_id"))
+}
+
+fn valid_ticket(ticket: &str) -> bool {
+    !ticket.is_empty()
+        && ticket.len() <= 64
+        && ticket
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
 fn sent_index_path() -> PathBuf {
@@ -116,7 +164,8 @@ fn load_sent() -> HashMap<String, (String, u64)> {
 
 fn recently_sent(fingerprint: &str) -> Option<String> {
     let (ticket, sent_at) = load_sent().remove(fingerprint)?;
-    (now_secs().saturating_sub(sent_at) < RESEND_AFTER_SECS).then_some(ticket)
+    (valid_ticket(&ticket) && now_secs().saturating_sub(sent_at) < RESEND_AFTER_SECS)
+        .then_some(ticket)
 }
 
 fn remember_sent(fingerprint: &str, ticket: &str) {
@@ -133,9 +182,81 @@ fn remember_sent(fingerprint: &str, ticket: &str) {
     match serde_json::to_vec(&index) {
         Ok(bytes) => {
             if let Err(error) = std::fs::write(sent_index_path(), bytes) {
-                log::warn!("[FEEDBACK] 无法记录已发送的错误报告: {error}");
+                log::warn!("event=feedback.index_failed cause={error}");
             }
         }
-        Err(error) => log::warn!("[FEEDBACK] 无法序列化已发送记录: {error}"),
+        Err(error) => log::warn!("event=feedback.serialization_failed cause={error}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc::{channel, TryRecvError};
+
+    fn sample() -> (PathBuf, String) {
+        (
+            PathBuf::from("exact.log"),
+            "event=install.failed phase=apply code=source cause=password=secret".into(),
+        )
+    }
+
+    #[test]
+    fn a_slow_upload_cannot_delay_the_snapshot_or_reach_another_dialog() {
+        let (release, wait) = channel();
+        let (done, finished) = channel();
+        let first = spawn(
+            true,
+            || Ok(sample()),
+            move |report| {
+                let summary = report.summary().unwrap();
+                assert!(!summary.contains("secret"));
+                wait.recv().unwrap();
+                done.send(summary).unwrap();
+                Ok("old-ticket".into())
+            },
+        )
+        .unwrap();
+        let FeedbackUpdate::Ready { path, summary } = first.recv().unwrap() else {
+            panic!()
+        };
+        assert_eq!(path, PathBuf::from("exact.log"));
+        assert_eq!(first.try_recv(), Err(TryRecvError::Empty));
+        drop(first);
+        let second = spawn(true, || Ok(sample()), |_| Ok("new-ticket".into())).unwrap();
+        release.send(()).unwrap();
+        assert_eq!(finished.recv().unwrap(), summary.unwrap());
+        assert!(matches!(second.recv(), Ok(FeedbackUpdate::Ready { .. })));
+        assert_eq!(
+            second.recv().unwrap(),
+            FeedbackUpdate::Sent("new-ticket".into())
+        );
+        assert!(second.recv().is_err());
+    }
+
+    #[test]
+    fn disabled_feedback_or_missing_evidence_never_uploads() {
+        for (automatic, snapshot) in [
+            (false, Ok(sample())),
+            (true, Ok((PathBuf::from("empty.log"), String::new()))),
+            (true, Err(anyhow::anyhow!("sync failed"))),
+        ] {
+            let expected_failure = snapshot.is_err();
+            let (called, attempts) = channel();
+            let updates = spawn(
+                automatic,
+                move || snapshot,
+                move |_| {
+                    called.send(()).unwrap();
+                    Ok("unexpected".into())
+                },
+            )
+            .unwrap()
+            .into_iter()
+            .collect::<Vec<_>>();
+            assert_eq!(updates.len(), 1);
+            assert_eq!(updates[0] == FeedbackUpdate::Unavailable, expected_failure);
+            assert!(attempts.recv().is_err());
+        }
     }
 }
