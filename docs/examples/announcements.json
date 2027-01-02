@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "announcements": [
+    {
+      "id": "2026-12-25-fake-builds",
+      "kind": "popup",
+      "level": "warning",
+      "title": "谨防假冒的 LetRecovery",
+      "body": "最近有人把 LetRecovery 重新打包后**收费出售**，有的还*改动了程序*。\n\n## 怎样分辨\n\n1. LetRecovery ~~收费~~**一直免费**\n2. 只在 [官网](https://letrecovery.net)（letrecovery.cn 内容相同）和 [GitHub](https://github.com/NORMAL-EX/LetRecovery) 发布\n   - 官网下载的文件和 GitHub 上的相同\n   - 可以用工具箱里的“文件哈希校验”核对\n\n| 来源 | 价格 |\n| :-- | --: |\n| 官方 | 0 元 |\n| 倒卖 | 39.9 元 |\n\n> 如果你是花钱买到的，可以申请退款。\n\n- [x] 从官网下载\n- [ ] 用 `Win + R` 打开来路不明的程序\n\n---\n\n核对命令：\n\n```\ncertutil -hashfile LetRecovery.7z SHA256\n```",
+      "link": {
+        "text": "打开官网",
+        "url": "https://letrecovery.net"
+      },
+      "starts_at": 1798128000,
+      "ends_at": 1806508800,
+      "translations": {
+        "en-US": {
+          "title": "Beware of fake LetRecovery builds",
+          "body": "Some people repackage LetRecovery and **sell it**. Some copies have been *modified*.\n\nLetRecovery is free. It is only published on the [website](https://letrecovery.net) (letrecovery.cn has the same content) and on [GitHub](https://github.com/NORMAL-EX/LetRecovery).",
+          "link_text": "Open the website"
+        }
+      }
+    },
+    {
+      "id": "2027-01-28-spring-festival",
+      "kind": "tip",
+      "level": "info",
+      "title": "春节期间照常维护",
+      "body": "回复可能会慢一些。",
+      "ends_at": 1803139200,
+      "languages": ["zh-CN", "zh-TW"]
+    }
+  ]
+}

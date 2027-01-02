@@ -1,3 +1,4 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! Session-bound diagnostic log handoff for desktop -> WinPE -> installed Windows.
 //!
 //! Log persistence is diagnostic only: callers must turn failures into warnings

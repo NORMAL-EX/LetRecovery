@@ -1,3 +1,4 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! Shared Simplified-to-Traditional Chinese conversion for both UI frontends.
 //!
 //! Windows already ships the maintained character mapping used by the rest of the

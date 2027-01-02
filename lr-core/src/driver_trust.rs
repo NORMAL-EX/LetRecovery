@@ -1,3 +1,4 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! Controlled WinPE trust initialization for signed boot-critical driver packages.
 //!
 //! Some older WinPE bases do not carry the complete Microsoft WHCP signing chain used by current

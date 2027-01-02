@@ -1,3 +1,4 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! Shared native Windows diagnostics UI and Explorer file-selection boundary.
 //!
 //! `SHOpenFolderAndSelectItems` documents that a fully-qualified PIDL with an empty child array

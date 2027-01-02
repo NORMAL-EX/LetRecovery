@@ -1,9 +1,10 @@
+# LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 [package]
 name = "lr-core"
-version = "2026.9.26"
+version = "1.0.0"
 edition = "2021"
 rust-version.workspace = true
-license.workspace = true
+license-file.workspace = true
 repository.workspace = true
 authors = ["NORMAL-EX"]
 description = "LetRecovery 两端共享的核心库（逐步收纳重复模块）"
@@ -27,6 +28,17 @@ base64 = "0.22"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.58", features = [
+    # 应用管理器（移除预装应用，online_tasks）
+    "ApplicationModel",
+    "Foundation",
+    "Foundation_Collections",
+    # 自动点安装窗口时的文字识别（auto_install）
+    "Globalization",
+    "Graphics_Imaging",
+    "Management_Deployment",
+    "Media_Ocr",
+    "Security_Cryptography",
+    "Storage_Streams",
     "Win32_Foundation",
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Globalization",
@@ -47,6 +59,8 @@ windows = { version = "0.58", features = [
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_IO",
     "Win32_System_Ioctl",
+    # 出错记录里的异常信息和调用栈（crash）
+    "Win32_System_Kernel",
     "Win32_System_LibraryLoader",
     "Win32_System_RemoteDesktop",
     "Win32_System_Registry",
@@ -57,8 +71,11 @@ windows = { version = "0.58", features = [
     "Win32_System_Threading",
     "Win32_System_SystemInformation",
     "Win32_System_TaskScheduler",
+    "Win32_System_UpdateAgent",
     "Win32_System_WindowsProgramming",
+    "Win32_UI_Accessibility",
     "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Controls",
     "Win32_UI_Shell",
     "Win32_UI_Shell_Common",

@@ -1,0 +1,13 @@
+[package]
+name = "letscript"
+description = "LetRecovery 公告里用的小脚本语言"
+version = "1.0.0"
+edition = "2021"
+license = "Apache-2.0"
+
+[lib]
+name = "letscript"
+
+[[bin]]
+name = "letscript"
+path = "src/main.rs"

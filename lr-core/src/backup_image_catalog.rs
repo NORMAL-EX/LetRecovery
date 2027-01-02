@@ -1,3 +1,4 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! Pure semantic verification for completed WIM/ESD backup catalogs.
 //!
 //! Byte-level integrity and atomic publication are separate boundaries. This module proves that

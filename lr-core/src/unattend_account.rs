@@ -1,3 +1,4 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! Shared unattended-account policy and XML fragments.
 //!
 //! The built-in Administrator is identified by RID 500. A localized display name must never be
@@ -281,12 +282,11 @@ impl BuiltInAdministratorOptions {
     }
 }
 
+/// An empty password is allowed: the built-in Administrator then signs in without a password,
+/// which is what unattended installs on lab and service machines usually want.
 fn validate_builtin_administrator_password(
     password: &str,
 ) -> Result<(), BuiltInAdministratorValidationError> {
-    if password.is_empty() {
-        return Err(BuiltInAdministratorValidationError::MissingPassword);
-    }
     if password.encode_utf16().count() > MAX_PASSWORD_UTF16 {
         return Err(BuiltInAdministratorValidationError::PasswordTooLong);
     }
@@ -513,6 +513,22 @@ mod tests {
     }
 
     #[test]
+    fn empty_password_is_allowed_and_round_trips() {
+        let options = enabled("Administrator", "", true);
+        assert_eq!(options.validate(), Ok(()));
+        let secret = serialize_protected_administrator_secret(&options.password).unwrap();
+        let parsed = parse_protected_administrator_secret(&secret).unwrap();
+        assert!(parsed.is_empty());
+        let rendered = render_builtin_administrator_unattend(&options, 1, "LRTEMP0123456789ab")
+            .ok()
+            .flatten();
+        if let Some(rendered) = rendered {
+            assert!(rendered.user_accounts.contains("<Value></Value>"));
+            assert!(rendered.auto_logon.contains("<Value></Value>"));
+        }
+    }
+
+    #[test]
     fn validation_rejects_unsafe_or_ambiguous_values() {
         assert_eq!(
             enabled("Ops/Admin", "Secret!", false).validate(),
@@ -522,10 +538,7 @@ mod tests {
             enabled("Guest", "Secret!", false).validate(),
             Err(BuiltInAdministratorValidationError::ReservedAccountName)
         );
-        assert_eq!(
-            enabled("Ops", "", false).validate(),
-            Err(BuiltInAdministratorValidationError::MissingPassword)
-        );
+        assert_eq!(enabled("Ops", "", false).validate(), Ok(()));
         assert_eq!(
             enabled("Ops", "line1\nline2", false).validate(),
             Err(BuiltInAdministratorValidationError::InvalidPassword)

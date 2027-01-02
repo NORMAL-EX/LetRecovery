@@ -1,3 +1,4 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! FVEAPI.dll 动态加载模块（BitLocker / 全卷加密）
 //!
 //! 本模块是 a1ive/fvetool 的 `fvelib/fvelib.c`（GPL-3.0）的忠实 Rust 移植，

@@ -1,3 +1,4 @@
+# LetRecovery (c) 2026-present LetRecovery Team (Cloud-PE Dev.). License: Apache 2.0 with additional terms, see LICENSE.
 param(
     [string]$Executable = (Join-Path $PSScriptRoot '..\..\target\x86_64-win7-windows-msvc\release\LetRecovery.exe')
 )

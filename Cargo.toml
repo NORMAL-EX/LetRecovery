@@ -1,10 +1,13 @@
+# LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 [workspace]
 resolver = "2"
-members = ["lr-core", "PE端", "正常系统端"]
+members = ["letscript", "lr-core", "pe", "desktop", "next-ui", "setup"]
+# FluentRS 是独立维护的界面库（自带工作区），以路径依赖使用，不属于本工作区。
+exclude = ["third_party"]
 
 [workspace.package]
 rust-version = "1.88"
-license = "PolyForm-Noncommercial-1.0.0"
+license-file = "LICENSE"
 repository = "https://github.com/NORMAL-EX/LetRecovery"
 
 # 工作区统一的 release 配置（成员包内的 [profile.*] 在工作区中会被忽略）
@@ -13,3 +16,47 @@ opt-level = "z"
 lto = true
 codegen-units = 1
 strip = true
+
+# 新界面（FluentRS）的光栅、排版和 SVG 渲染都在 CPU 上做，按体积优化（"z"）会明显卡顿：
+# 这几个包单独用 opt-level 3，其余仍按体积优化。
+[profile.release.package.fluent]
+opt-level = 3
+[profile.release.package.tiny-skia]
+opt-level = 3
+[profile.release.package.tiny-skia-path]
+opt-level = 3
+[profile.release.package.rustybuzz]
+opt-level = 3
+[profile.release.package.ttf-parser]
+opt-level = 3
+[profile.release.package.resvg]
+opt-level = 3
+[profile.release.package.usvg]
+opt-level = 3
+[profile.release.package.letrecovery-next-ui]
+opt-level = 3
+
+# 调试构建同样给这几个包开优化，否则界面每帧要画几百毫秒。
+[profile.dev.package.fluent]
+opt-level = 3
+[profile.dev.package.tiny-skia]
+opt-level = 3
+[profile.dev.package.tiny-skia-path]
+opt-level = 3
+[profile.dev.package.rustybuzz]
+opt-level = 3
+[profile.dev.package.ttf-parser]
+opt-level = 3
+[profile.dev.package.resvg]
+opt-level = 3
+[profile.dev.package.usvg]
+opt-level = 3
+# 主页的雪逐像素画在这个包里：不开优化时光画最大的雪球一帧就要十几毫秒，滚起来一顿一顿的
+[profile.dev.package.letrecovery-next-ui]
+opt-level = 2
+
+# UI 演示包（--features ui-demo）：基于 dev，开优化，构建脚本仍拒绝把它当正式版发布。
+[profile.ui-demo]
+inherits = "dev"
+opt-level = 2
+debug = false

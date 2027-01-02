@@ -1,3 +1,4 @@
+# LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 name: Quality Gate
 
 on:
@@ -61,5 +62,35 @@ jobs:
       - name: Run pure-logic unit tests
         run: |
           cargo test -p lr-core --locked
+          cargo test -p letrecovery-next-ui --locked
+          cargo test -p letrecovery-setup --locked
           cargo test -p letrecovery-pe --locked --features non-elevated-tests
           cargo test -p LetRecovery --locked --features non-elevated-tests
+
+  wim-merge-e2e:
+    name: WIM subtree merge (end-to-end)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install wimlib and ntfs-3g
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y wimtools ntfs-3g
+
+      - name: Install Rust 1.88 toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.88.0
+
+      - name: Fetch wimlib's adversarial test WIMs
+        run: |
+          mkdir -p "$RUNNER_TEMP/wim-fixtures"
+          for f in corrupted_file_1 corrupted_file_2 cyclic duplicate_names dotdot longpaths empty_dacl linux_xattrs_old; do
+            curl -fsSL -o "$RUNNER_TEMP/wim-fixtures/$f.wim" "https://raw.githubusercontent.com/ebiggers/wimlib/master/tests/wims/$f.wim"
+          done
+          echo "WIM_FIXTURES=$RUNNER_TEMP/wim-fixtures" >> "$GITHUB_ENV"
+
+      - name: Run end-to-end tests
+        run: cargo run --release --locked --manifest-path tools/wim-merge-e2e/Cargo.toml

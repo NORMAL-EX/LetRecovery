@@ -1,3 +1,4 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! Offline conversion of `.reg` files for LetRecovery's mounted hives (`pc-soft`, `pc-sys`,
 //! `pc-default`). Shared by the desktop direct-install path and the WinPE path.
 //!

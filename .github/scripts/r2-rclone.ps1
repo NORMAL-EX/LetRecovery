@@ -1,3 +1,4 @@
+# LetRecovery (c) 2026-present LetRecovery Team (Cloud-PE Dev.). License: Apache 2.0 with additional terms, see LICENSE.
 # Shared by upload-to-r2.ps1 and publish-update-objects.ps1 (dot-sourced into their script
 # scope): the pinned, hash-verified rclone download, R2 settings validation and the R2 remote,
 # which is configured only through environment variables of the current process.

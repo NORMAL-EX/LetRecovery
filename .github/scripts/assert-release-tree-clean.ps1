@@ -1,3 +1,4 @@
+# LetRecovery (c) 2026-present LetRecovery Team (Cloud-PE Dev.). License: Apache 2.0 with additional terms, see LICENSE.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]

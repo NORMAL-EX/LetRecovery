@@ -1,3 +1,4 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! Shared, read-only machine identity detection for compatibility policy.
 //!
 //! Arbitrary CPUID leaves are exposed by the compiler intrinsic, not by a Win32 API. Firmware

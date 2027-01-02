@@ -1,3 +1,4 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! Windows XP / 2003 的「i386 硬盘文本模式安装」（仅 Legacy/MBR）。
 //!
 //! 照搬成熟工具 DSI-安装备份（PECMD `dsi.WCS`）的「WinPE 无光驱硬盘装 NT5」做法——即微软

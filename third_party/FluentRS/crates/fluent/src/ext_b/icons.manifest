@@ -1,0 +1,44 @@
+# ext_b 分支的回退图标清单 —— 由 tools/build_icons.py 读取（格式见该脚本"分支清单"一节）。
+# 系统没有 Segoe Fluent Icons（Win7 / 8.1 / 部分 Win10 / PE）时，模板里的字形改用 Fluent UI System Icons 的 SVG 矢量。
+# 改完后重新生成：
+#   python3 tools/build_icons.py <fluentui-system-icons 根目录> a3de63245b4fa49c30e20d9838593a105affe774 crates/fluent/src/gen/icons.rs <muxc根目录>
+#
+# —— RatingControl：RatingControl_themeresources.xaml:13 MUX_RatingControlDefaultFontInfo（Glyph E735 / UnsetGlyph E734）
+E734 | glyph | Star | ic_fluent_star_{}_regular.svg | 12,16,20,24 | RatingControl_themeresources.xaml:44 BackgroundGlyphDefaultTemplate Text（UnsetGlyph）
+E735 | glyph | Star | ic_fluent_star_{}_filled.svg | 12,16,20,24 | RatingControl_themeresources.xaml:48 ForegroundGlyphDefaultTemplate Text（Glyph）
+# —— NumberBox 旋钮与弹出指示符
+E70E | glyph | Chevron Up | ic_fluent_chevron_up_{}_regular.svg | 12,16,20,24 | NumberBox.xaml:163,174 PopupUpSpinButton / UpSpinButton Content
+E70D | glyph | Chevron Down | ic_fluent_chevron_down_{}_regular.svg | 12,16,20,24 | NumberBox.xaml:164,175 PopupDownSpinButton / DownSpinButton Content
+EC8F | glyph | Chevron Up Down | ic_fluent_chevron_up_down_{}_regular.svg | 16,20,24 | NumberBox.xaml:365 PopupIndicator Text
+# —— 演示页导航图标（SymbolIcon 的 Symbol 枚举码位，绘制前经 symbol_glyph 转换；RatingControl 页用 Symbol.SolidStar 0xE1CF → E735，复用上面的条目）
+E104 | symbol | Edit | ic_fluent_edit_{}_regular.svg | 16,20,24 | 演示页 Slider 导航图标（Symbol.Edit 0xE104，EnumValueTable.g.h）
+E121 | symbol | Clock | ic_fluent_clock_{}_regular.svg | 16,20,24 | 演示页 ProgressBar 导航图标（Symbol.Clock 0xE121）
+E109 | symbol | Add | ic_fluent_add_{}_regular.svg | 16,20,24 | 演示页 NumberBox 导航图标（Symbol.Add 0xE109）
+# —— v18：新框架（fluent::app）用到的字形图标。Win11 用系统 Segoe Fluent Icons；Win7 / 8.1 / PE 用下面的随包矢量（不再出现缺图标或被字体回退成彩色 emoji）
+# 步骤条演示页的上一步 / 下一步图标按钮（FontIcon Glyph ChevronLeft E76B / ChevronRight E76C）
+E76B | glyph | Chevron Left | ic_fluent_chevron_left_{}_regular.svg | 12,16,20,24 | fluent-gallery 步骤条页 icon_button（ChevronLeft）
+E76C | glyph | Chevron Right | ic_fluent_chevron_right_{}_regular.svg | 12,16,20,24 | fluent-gallery 步骤条页 icon_button（ChevronRight）
+# 表格表头排序图标：CommunityToolkit DataGrid.xaml:76-77 SortIconAscending &#xE74A; / SortIconDescending &#xE74B;（FontSize 12，:150）
+E74A | glyph | Arrow Up | ic_fluent_arrow_up_{}_regular.svg | 12,16,20,24 | app/table.rs 表头排序（升序）
+E74B | glyph | Arrow Down | ic_fluent_arrow_down_{}_regular.svg | 12,16,20,24 | app/table.rs 表头排序（降序）
+# 表格多选方块里的勾：ListViewBaseItemChrome.cpp:105 c_strCheckMarkGlyphStorage（E73E CheckMark），字号 s_checkMarkGlyphFontSize 16（:103）
+E73E | glyph | Checkmark | ic_fluent_checkmark_{}_regular.svg | 12,16,20,24 | app/table.rs 多选方块（ListViewBaseItemChrome 多选勾）
+# fluent-gallery 导航图标（FontIcon 码位）：Home / ViewAll / Info / Tag / Message / Accept
+E80F | glyph | Home | ic_fluent_home_{}_regular.svg | 16,20,24 | fluent-gallery 导航“开始”
+E80A | glyph | Grid | ic_fluent_grid_{}_regular.svg | 16,20,24 | fluent-gallery 导航“表格”（ViewAll）
+E946 | glyph | Info | ic_fluent_info_{}_regular.svg | 16,20,24 | fluent-gallery 导航“提示”
+E8EC | glyph | Tag | ic_fluent_tag_{}_regular.svg | 16,20,24 | fluent-gallery 导航“选项卡 · 标签 · 分页”
+E8BD | glyph | Chat | ic_fluent_chat_{}_regular.svg | 16,20,24 | fluent-gallery 导航“对话框与通知”（Message）
+E8FB | glyph | Checkmark | ic_fluent_checkmark_{}_regular.svg | 16,20,24 | fluent-gallery 导航“步骤条”（Accept）
+# PagerControl（ButtonPanel）：首 / 末页按钮 FontIcon（PagerControl.xaml:146、:172）与省略号 SymbolIcon Symbol.More（PagerControl.cpp:734-739）
+E892 | glyph | Previous | ic_fluent_previous_{}_regular.svg | 16,20,24 | PagerControl.xaml:146 FirstPageButton Content U+E892
+E893 | glyph | Next | ic_fluent_next_{}_regular.svg | 16,20,24 | PagerControl.xaml:172 LastPageButton Content U+E893
+E10C | symbol | More Horizontal | ic_fluent_more_horizontal_{}_regular.svg | 16,20,24 | PagerControl.cpp:737 SymbolIcon Symbol.More
+# v20：LetRecovery Next 用到的导航 / 卡片图标（Segoe Fluent Icons 码位：E770 System、E7B8 Package、E896 Download、E90F Repair、E772 Devices）
+E770 | glyph | Desktop | ic_fluent_desktop_{}_regular.svg | 16,20,24 | LetRecovery Next 导航与卡片（System）
+E7B8 | glyph | Box | ic_fluent_box_{}_regular.svg | 16,20,24 | LetRecovery Next 导航与卡片（Package）
+E896 | glyph | Arrow Download | ic_fluent_arrow_download_{}_regular.svg | 16,20,24 | LetRecovery Next 导航与卡片（Download）
+E90F | glyph | Wrench | ic_fluent_wrench_{}_regular.svg | 16,20,24 | LetRecovery Next 导航与卡片（Repair）
+E772 | glyph | Phone Laptop | ic_fluent_phone_laptop_{}_regular.svg | 16,20,24 | LetRecovery Next 导航与卡片（Devices）
+# v20：输入框密码模式的“显示密码”按钮（PasswordBox_themeresources.xaml:100 RevealButtonStyle GlyphElement Text U+F78D，FontSize PasswordBoxIconFontSize 12，:9）
+F78D | glyph | Eye | ic_fluent_eye_{}_regular.svg | 12,16,20,24 | PasswordBox_themeresources.xaml:100 RevealButton 字形 U+F78D

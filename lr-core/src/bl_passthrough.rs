@@ -1,3 +1,4 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! Session-scoped BitLocker recovery-password bundle for authenticated PE maintenance.
 //!
 //! The bytes are allowed only as a `ProtectedBitLockerSecret` artifact in the private boot WIM.

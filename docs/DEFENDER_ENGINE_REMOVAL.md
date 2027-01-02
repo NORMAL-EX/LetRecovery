@@ -1,14 +1,15 @@
+<!-- LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。转载请注明出处：https://letrecovery.net -->
 # Defender 杀毒引擎深度移除边界
 
 ## 用户语义
 
-高级选项中的“移除 Defender 与 Windows 安全中心”会深度移除 Microsoft Defender Antivirus 杀毒引擎，并尽力移除 Windows Security UI 的 AppX 注册。它不会删除防火墙、安全中心服务、UAC、VBS、SmartScreen、MDE 或第三方安全软件。
+高级选项中的“移除 Defender 与 Windows 安全中心”会深度移除 Microsoft Defender Antivirus 杀毒引擎，并尽力移除 Windows Security UI 的 AppX 注册。它不会删除防火墙、安全中心服务、UAC、VBS、SmartScreen、MDE 或第三方安全软件⁣​‌​​‌‌​​​‌​‌​​‌​​‌​‌​‌​​​‌​​​​​​​‌​​​​‌‌​‌​‌​​​​​‌​​​‌​​⁣。
 
 配置文件为兼容旧版本仍使用字段 `disable_windows_defender`。该字段为 `true` 时，正常端直接安装路径和 PE 端都调用 `lr_core::defender_removal::remove_offline_defender_engine`；Windows Security UI 则复用 `lr_core::sec_health_ui` 的精确 AppX 边界，不得在任一端复制一份独立删除脚本。
 
 ## 为什么会出现“文件包含病毒或潜在的垃圾软件”
 
-资源管理器显示“无法成功完成操作，因为文件包含病毒或潜在的垃圾软件”时，对应的是文件 I/O 被反恶意软件引擎阻止。Microsoft Defender Antivirus 的 `WdFilter` 是文件系统微型筛选器，`WinDefend`/`MsMpEng.exe` 负责检测和处置。文件系统筛选器能够在创建、打开或复制文件时阻止请求，因此这类错误与 SmartScreen 的信誉提示不是同一个界面或执行边界。
+资源管理器显示“无法成功完成操作，因为文件包含病毒或潜在的垃圾软件”时，对应的是文件 I/O 被反恶意软件引擎阻止。Microsoft Defender Antivirus 的 `WdFilter` 是文件系统微型筛选器，`WinDefend`/`MsMpEng.exe` 负责检测和处置。文件系统筛选器能够在创建、打开或复制文件时阻止请求，因此这类错误与 SmartScreen 的信誉提示不是同一个界面或执行边界⁣​‌​​‌‌​​​‌​‌​​‌​​‌​‌​‌​​​‌​​​​​​​‌​​​​‌‌​‌​‌​​​​​‌​​​‌​​⁣。
 
 启用本选项并成功完成后，Microsoft Defender Antivirus 的筛选器和引擎不应再加载，因此由该引擎产生的阻止会消失。以下情况仍可能阻止文件：
 
@@ -43,7 +44,7 @@
 - `Windows\System32\drivers\WdNisDrv.sys`
 - `Windows\System32\Tasks\Microsoft\Windows\Windows Defender`
 
-同时删除 Defender 自身计划任务的 `TaskCache` 树和经过 GUID 格式验证的对应任务记录，以及 `SOFTWARE\Microsoft\Windows Defender` 引擎状态树。不得写入已废弃的 Defender 策略键来冒充移除成功；文件、驱动、服务、任务和删除后回读才是引擎移除的承重边界。
+同时删除 Defender 自身计划任务的 `TaskCache` 树和经过 GUID 格式验证的对应任务记录，以及 `SOFTWARE\Microsoft\Windows Defender` 引擎状态树。不得写入已废弃的 Defender 策略键来冒充移除成功；文件、驱动、服务、任务和删除后回读才是引擎移除的承重边界⁣​‌​​‌‌​​​‌​‌​​‌​​‌​‌​‌​​​‌​​​​​​​‌​​​​‌‌​‌​‌​​​​​‌​​​‌​​⁣。
 
 Windows Security UI 只允许精确处理 `Microsoft.SecHealthUI_8wekyb3d8bbwe` 与 `Microsoft.Windows.SecHealthUI_cw5n1h2txyewy`。离线阶段必须从 fresh DISM inventory 获取完整包名、移除 provisioning 并再次枚举回读；内置 Win10/11 无人值守路径可在 `specialize` 阶段按完整包名执行 `Remove-AppxPackage -AllUsers` 并回读。禁止通配、删除 `WindowsApps`/`SystemApps` 目录或修改 `AppxAllUserStore`。UI 包可能标记为 `NonRemovable`，此时失败只记录 warning，不得伪装为成功，也不得阻断系统安装。
 
@@ -93,3 +94,7 @@ Windows Security UI 只允许精确处理 `Microsoft.SecHealthUI_8wekyb3d8bbwe` 
 - 设计时审计了开源 DefenderRemover：<https://github.com/ionuttbara/windows-defender-remover>。该项目的“仅移除杀毒”资源仍会删除 Security Center、System Guard、Web Threat Defense、Pluton 等超出本功能范围的组件，因此 LetRecovery 不执行、不捆绑也不复制其注册表包、PowerRun 或可执行文件，只把它作为范围审计参考。
 
 LetRecovery 的实现是独立的严格白名单边界；本功能没有新增第三方二进制。
+
+---
+
+© 2026-present LetRecovery Team (Cloud-PE Dev.)

@@ -1,0 +1,56 @@
+# LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
+name: Publish Announcements
+
+# 把 announcements/ 里的公告合成 index.json，发布到客户端读取的地址
+# （lr_core::branding::ANNOUNCEMENTS_URL）。写法见 announcements/README.md。
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - announcements/**
+      - tools/announcements/**
+      - .github/workflows/announcements.yml
+  workflow_dispatch:
+  # 每天整理一次：已经过期的公告从文件里去掉
+  schedule:
+    - cron: "17 18 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-announcements
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    # 复刻的仓库没有发布凭据，也不应该发布
+    if: github.repository == 'NORMAL-EX/LetRecovery'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Test the generator
+        run: python3 -m unittest discover -s tools/announcements -v
+
+      # 只编译脚本语言自己，不依赖别的库
+      - name: Check the scripts in announcements
+        run: cargo run --locked --quiet --package letscript -- check announcements/*.md
+
+      - name: Build index.json
+        run: python3 tools/announcements/build.py --output "$RUNNER_TEMP/announcements/index.json"
+
+      - name: Publish to R2
+        shell: pwsh
+        env:
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          ./.github/scripts/upload-to-r2.ps1 `
+            -Prefix 'LetRecovery/announcements' `
+            -Path (Join-Path $env:RUNNER_TEMP 'announcements/index.json') `
+            -PublicBaseUrl 'https://r2.letrecovery.top'

@@ -1,8 +1,9 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! Release manifest, pending changelog and per-file PE WIM delta planning for the incremental
 //! self-updater.
 //!
 //! This module is pure logic shared by the release tool (`examples/release_update_tool.rs`) and
-//! the normal-side updater (`正常系统端/src/core/app_update.rs`). It never touches the network or
+//! the normal-side updater (`desktop/src/core/app_update.rs`). It never touches the network or
 //! the file system, so every rule — path safety, detection of a customised bundled PE,
 //! removal of obsolete files and the per-file WIM diff — is covered by deterministic tests.
 //!
@@ -385,6 +386,36 @@ pub struct PackageFile {
     /// downloading the whole WIM.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wim_index: Option<ObjectRef>,
+    /// 程序目录的子树包：只含 [`PE_PROGRAM_DIR`] 的小 WIM（压缩方式与块大小和 PE 镜像相同），
+    /// 客户端不解压、不重新压缩，直接合并进 PE 镜像（`lr_core::wim_merge`）。可选字段，旧客户端忽略
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtree_patch: Option<SubtreePatch>,
+}
+
+/// PE 镜像里 LetRecovery 程序所在的目录（`X:\Program Files\LetRecoveryPE`）
+pub const PE_PROGRAM_DIR: &str = "Program Files/LetRecoveryPE";
+/// 程序目录里的能力声明：正常系统端据此判断这个 PE 支持哪些功能
+pub const PE_CAPABILITIES_FILE: &str = "handoff-capabilities.txt";
+
+/// 子树包：把 `object`（小 WIM）里的 `path` 合并进 PE 镜像第 `image` 个镜像的同一路径
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SubtreePatch {
+    pub path: String,
+    pub image: u32,
+    pub object: ObjectRef,
+}
+
+fn path_within(path: &str, prefix: &str) -> bool {
+    let (p, q) = (path_key(path), path_key(prefix));
+    p == q || p.starts_with(&format!("{q}/")) || q.starts_with(&format!("{p}/"))
+}
+
+/// 逐文件补丁的改动是否都在 `prefix` 之内（或是它的上级目录）：是就可以改用子树包合并
+pub fn plan_within(plan: &ImagePatchPlan, prefix: &str) -> bool {
+    !plan.is_empty()
+        && plan.delete.iter().all(|d| path_within(&d.path, prefix))
+        && plan.add_directories.iter().all(|d| path_within(d, prefix))
+        && plan.add_files.iter().all(|f| path_within(f.path(), prefix))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -397,6 +428,10 @@ pub struct UpdateManifest {
     #[serde(default)]
     pub changelog: Vec<ChangelogEntry>,
     pub files: Vec<PackageFile>,
+    /// 强制升级：客户端打开时不询问，直接下载并替换、完成后自动重启。可选字段（默认 false、为 false 时不写出），
+    /// 旧客户端按兼容约定忽略它
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub force: bool,
 }
 
 impl UpdateManifest {
@@ -452,6 +487,20 @@ impl UpdateManifest {
             }
             if !is_lower_hex(&file.sha256, 64) {
                 return Err(format!("{} has an invalid SHA-256", file.path));
+            }
+            if let Some(sub) = &file.subtree_patch {
+                if !is_user_managed_image(&file.path) || file.wim_index.is_none() {
+                    return Err(format!(
+                        "{} carries a subtree patch, which is only published with the per-file index of the bundled PE",
+                        file.path
+                    ));
+                }
+                validate_relative_path(&sub.path)?;
+                if sub.image == 0 {
+                    return Err(format!("{} has a subtree patch for image 0", file.path));
+                }
+                sub.object
+                    .validate(&format!("subtree patch of {}", file.path), file.size.max(1))?;
             }
             if let Some(index) = &file.wim_index {
                 if !is_user_managed_image(&file.path) {
@@ -839,6 +888,122 @@ pub fn plan_image_patch(local: &[ImageEntry], target: &WimContentIndex) -> Image
     }
 }
 
+/// 用户自己改过的 PE 镜像：只把里面的 LetRecovery 换成新版本，其余内容一项都不动。
+///
+/// `directory` 是 LetRecovery 在这个镜像里的文件夹，不一定是官方的位置。文件夹里多出来的文件可能是用户自己放的，
+/// 不删。能力声明另外放一份到官方位置：正常系统端固定从那里读（`read_pe_capabilities`）。
+pub fn plan_program_update(
+    local: &[ImageEntry],
+    official: &WimContentIndex,
+    directory: &str,
+) -> Result<ImagePatchPlan, String> {
+    let root = path_key(PE_PROGRAM_DIR);
+    let capabilities = format!("{root}/{PE_CAPABILITIES_FILE}");
+    let moved = path_key(directory) != root;
+    let relocate = |path: &str| -> Option<String> {
+        let key = path_key(path);
+        let rest = key.strip_prefix(&root)?;
+        (rest.is_empty() || rest.starts_with('/'))
+            .then(|| format!("{directory}{}", &path[PE_PROGRAM_DIR.len()..]))
+    };
+    let local: HashMap<String, &ImageEntryKind> = local
+        .iter()
+        .map(|entry| (path_key(&entry.path), &entry.kind))
+        .collect();
+
+    let mut directories: Vec<String> = official
+        .directories
+        .iter()
+        .filter_map(|path| relocate(path))
+        .collect();
+    let mut files: Vec<ImageFileEntry> = Vec::new();
+    for file in &official.files {
+        let Some(path) = relocate(file.path()) else {
+            continue;
+        };
+        if moved && path_key(file.path()) == capabilities {
+            files.push(file.clone());
+        }
+        files.push(ImageFileEntry(
+            path,
+            file.size(),
+            file.sha1().to_owned(),
+            file.sha256().to_owned(),
+            file.attributes(),
+        ));
+    }
+    if files.is_empty() {
+        return Err(format!("the official image has no {PE_PROGRAM_DIR}"));
+    }
+    if moved {
+        // 官方位置可能没有这两级文件夹
+        let mut parent = String::new();
+        for part in PE_PROGRAM_DIR.split('/') {
+            if !parent.is_empty() {
+                parent.push('/');
+            }
+            parent.push_str(part);
+            directories.push(parent.clone());
+        }
+    }
+
+    let mut plan = ImagePatchPlan::default();
+    for path in directories {
+        match local.get(&path_key(&path)) {
+            Some(ImageEntryKind::Directory) => {}
+            None => plan.add_directories.push(path),
+            Some(_) => return Err(format!("{path} is not an ordinary directory")),
+        }
+    }
+    for file in files {
+        match local.get(&path_key(file.path())) {
+            Some(ImageEntryKind::File { size, sha1 })
+                if *size == file.size() && sha1 == file.sha1() => {}
+            None | Some(ImageEntryKind::File { .. }) => plan.add_files.push(file),
+            Some(_) => return Err(format!("{} is not an ordinary file", file.path())),
+        }
+    }
+    plan.add_directories
+        .sort_by_key(|path| path.matches('/').count());
+    plan.add_files.sort_by_key(|file| path_key(file.path()));
+    Ok(plan)
+}
+
+/// 核对 [`plan_program_update`] 的结果：除了计划里的那些，新镜像必须和原来逐项相同
+pub fn verify_program_update(
+    before: &[ImageEntry],
+    after: &[ImageEntry],
+    plan: &ImagePatchPlan,
+) -> Result<(), String> {
+    let mut expected: HashMap<String, ImageEntryKind> = before
+        .iter()
+        .map(|entry| (path_key(&entry.path), entry.kind.clone()))
+        .collect();
+    for directory in &plan.add_directories {
+        expected.insert(path_key(directory), ImageEntryKind::Directory);
+    }
+    for file in &plan.add_files {
+        expected.insert(
+            path_key(file.path()),
+            ImageEntryKind::File {
+                size: file.size(),
+                sha1: file.sha1().to_owned(),
+            },
+        );
+    }
+    for entry in after {
+        match expected.remove(&path_key(&entry.path)) {
+            Some(kind) if kind == entry.kind => {}
+            Some(_) => return Err(format!("{} changed unexpectedly", entry.path)),
+            None => return Err(format!("{} appeared unexpectedly", entry.path)),
+        }
+    }
+    match expected.into_keys().min() {
+        Some(path) => Err(format!("{path} is missing")),
+        None => Ok(()),
+    }
+}
+
 /// Proves that a (patched) image contains exactly the indexed directories and files.
 pub fn verify_image_listing(local: &[ImageEntry], target: &WimContentIndex) -> Result<(), String> {
     let directories: HashSet<String> = target
@@ -906,6 +1071,7 @@ mod tests {
             size: 10,
             sha256: sha(fill, 64),
             wim_index: None,
+            subtree_patch: None,
         }
     }
 
@@ -924,7 +1090,133 @@ mod tests {
             build_epoch: 1_794_567_890,
             changelog: vec![entry(&[("zh-CN", "修复"), ("en-US", "Fix")])],
             files,
+            force: false,
         }
+    }
+
+    fn image_file(path: &str, content: u8) -> (ImageEntry, ImageFileEntry) {
+        let (sha1, sha256) = (format!("{content:040x}"), format!("{content:064x}"));
+        (
+            ImageEntry {
+                path: path.to_owned(),
+                attributes: 0x20,
+                kind: ImageEntryKind::File {
+                    size: u64::from(content),
+                    sha1: sha1.clone(),
+                },
+            },
+            ImageFileEntry(path.to_owned(), u64::from(content), sha1, sha256, 0x20),
+        )
+    }
+
+    fn image_directory(path: &str) -> ImageEntry {
+        ImageEntry {
+            path: path.to_owned(),
+            attributes: 0x10,
+            kind: ImageEntryKind::Directory,
+        }
+    }
+
+    fn official_program(files: &[(&str, u8)]) -> WimContentIndex {
+        WimContentIndex {
+            schema_version: SCHEMA_VERSION,
+            image: 1,
+            boot_index: 1,
+            directories: vec![
+                "Program Files".to_owned(),
+                PE_PROGRAM_DIR.to_owned(),
+                format!("{PE_PROGRAM_DIR}/bin"),
+                "Windows".to_owned(),
+            ],
+            files: files
+                .iter()
+                .map(|(path, content)| image_file(path, *content).1)
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn a_customised_image_only_gets_a_new_program() {
+        let official = official_program(&[
+            ("Program Files/LetRecoveryPE/LetRecoveryPE.exe", 9),
+            ("Program Files/LetRecoveryPE/bin/same.dll", 3),
+            ("Program Files/LetRecoveryPE/handoff-capabilities.txt", 7),
+            ("Windows/changed-by-user.ini", 5),
+        ]);
+        let before = vec![
+            image_directory("Program Files"),
+            image_directory("Program Files/LetRecoveryPE"),
+            image_directory("Program Files/LetRecoveryPE/bin"),
+            image_file("Program Files/LetRecoveryPE/letrecoverype.exe", 1).0,
+            image_file("Program Files/LetRecoveryPE/bin/same.dll", 3).0,
+            image_file("Program Files/LetRecoveryPE/mine.txt", 4).0,
+            image_file("Windows/changed-by-user.ini", 200).0,
+            image_file("Windows/my-tool.exe", 201).0,
+        ];
+        let plan = plan_program_update(&before, &official, PE_PROGRAM_DIR).unwrap();
+        let written: Vec<&str> = plan.add_files.iter().map(|file| file.path()).collect();
+        assert_eq!(
+            written,
+            [
+                "Program Files/LetRecoveryPE/handoff-capabilities.txt",
+                "Program Files/LetRecoveryPE/LetRecoveryPE.exe",
+            ]
+        );
+        assert!(plan.delete.is_empty() && plan.add_directories.is_empty());
+
+        // 写出来的镜像：程序换新，用户的文件原样
+        let mut after = before.clone();
+        after[3] = image_file("Program Files/LetRecoveryPE/LetRecoveryPE.exe", 9).0;
+        after.push(image_file("Program Files/LetRecoveryPE/handoff-capabilities.txt", 7).0);
+        verify_program_update(&before, &after, &plan).unwrap();
+        // 用户的文件变了、少了、多了，都要发现
+        for change in 0..3 {
+            let mut wrong = after.clone();
+            match change {
+                0 => wrong[7] = image_file("Windows/my-tool.exe", 202).0,
+                1 => {
+                    wrong.remove(7);
+                }
+                _ => wrong.push(image_file("Windows/extra.exe", 1).0),
+            }
+            assert!(verify_program_update(&before, &wrong, &plan).is_err());
+        }
+    }
+
+    #[test]
+    fn a_relocated_program_is_updated_where_it_is() {
+        let official = official_program(&[
+            ("Program Files/LetRecoveryPE/LetRecoveryPE.exe", 9),
+            ("Program Files/LetRecoveryPE/handoff-capabilities.txt", 7),
+            ("Program Files/LetRecoveryPEx/other.txt", 8),
+        ]);
+        let before = vec![
+            image_directory("Tools"),
+            image_directory("Tools/LR"),
+            image_file("Tools/LR/LetRecoveryPE.exe", 1).0,
+        ];
+        let plan = plan_program_update(&before, &official, "Tools/LR").unwrap();
+        assert_eq!(
+            plan.add_directories,
+            [
+                "Program Files",
+                "Program Files/LetRecoveryPE",
+                "Tools/LR/bin"
+            ]
+        );
+        let written: Vec<&str> = plan.add_files.iter().map(|file| file.path()).collect();
+        // 能力声明在官方位置也有一份
+        assert_eq!(
+            written,
+            [
+                "Program Files/LetRecoveryPE/handoff-capabilities.txt",
+                "Tools/LR/handoff-capabilities.txt",
+                "Tools/LR/LetRecoveryPE.exe",
+            ]
+        );
+        // 该是文件夹的地方是个文件：不硬来
+        let odd = vec![image_file("Tools/LR", 1).0];
+        assert!(plan_program_update(&odd, &official, "Tools/LR").is_err());
     }
 
     #[test]
@@ -1335,5 +1627,42 @@ mod tests {
         )
         .unwrap();
         assert_eq!(round_trip.files.len(), 1);
+    }
+}
+
+#[cfg(test)]
+mod subtree_plan_tests {
+    use super::*;
+
+    fn entry(path: &str) -> ImageFileEntry {
+        ImageFileEntry(path.into(), 1, "a".repeat(40), "b".repeat(64), 0)
+    }
+
+    #[test]
+    fn plan_inside_program_dir_uses_subtree() {
+        let plan = ImagePatchPlan {
+            delete: vec![ImageDelete {
+                path: "Program Files/LetRecoveryPE/old.dll".into(),
+                recursive: false,
+            }],
+            add_directories: vec!["Program Files/LetRecoveryPE/lang".into()],
+            add_files: vec![entry("program files/letrecoverype/LetRecoveryPE.exe")],
+        };
+        assert!(plan_within(&plan, PE_PROGRAM_DIR));
+        let mut outside = plan.clone();
+        outside
+            .add_files
+            .push(entry("Windows/System32/drivers/x.sys"));
+        assert!(!plan_within(&outside, PE_PROGRAM_DIR));
+        let mut sibling = plan.clone();
+        sibling
+            .add_files
+            .push(entry("Program Files/LetRecoveryPE2/x"));
+        assert!(!plan_within(&sibling, PE_PROGRAM_DIR));
+        // 缺上级目录时补上它也算（合并时照增量包补上）
+        let mut parent = plan.clone();
+        parent.add_directories.push("Program Files".into());
+        assert!(plan_within(&parent, PE_PROGRAM_DIR));
+        assert!(!plan_within(&ImagePatchPlan::default(), PE_PROGRAM_DIR));
     }
 }

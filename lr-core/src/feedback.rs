@@ -1,3 +1,4 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! Automatic diagnostic feedback shared by the desktop and PE clients.
 //!
 //! 自动错误报告只包含排查需要的内容：最后一次运行的 `[诊断环境]` 行、导致失败的 ERROR 行和

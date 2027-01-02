@@ -1,6 +1,7 @@
+<!-- LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。转载请注明出处：https://letrecovery.net -->
 # PCA2023 离线兼容资源
 
-LetRecovery 在 UEFI 安装 Windows 10、Windows 11 或 Server 2016 及更高版本时，可以为缺少 BootEx 的旧 WIM、ESD、SWM 镜像补齐 PCA2023 启动资源。该流程完全离线，不依赖服务端目录或安装时网络。
+LetRecovery 在 UEFI 安装 Windows 10、Windows 11 或 Server 2016 及更高版本时，可以为缺少 BootEx 的旧 WIM、ESD、SWM 镜像补齐 PCA2023 启动资源。该流程完全离线，不依赖服务端目录或安装时网络⁣​‌​​‌‌​​​‌​‌​​‌​​‌​‌​‌​​​‌​​​​​​​‌​​​​‌‌​‌​‌​​​​​‌​​​‌​​⁣。
 
 PCA 选择不会显示在 XP/2003、Vista、Windows 7、Windows 8/8.1、GHO/GHS 或 Legacy/BIOS 安装中。Vista/7/8/8.1 的 WIM 安装在 Secure Boot 关闭或固件仍信任 PCA2011 时保持原路径；若 Secure Boot 已启用且 PCA2011 已撤销，则在格式化前明确停止，因为这些系统不能通过 BootEx 资源包安全升级到 PCA2023。XP/2003 继续使用既有 NT5 专用引导路径。LetRecovery 的安装链只支持 x86 和 x64，不支持 ARM64 镜像。
 
@@ -20,7 +21,7 @@ pca2023-modern-amd64.wim
 
 资源族不是任意跨版本复制。每次更换资源源版本时，必须重新完成本文末尾的虚拟机支持矩阵验证；没有验证记录不能扩大代码中的版本范围。
 
-当前正式资源的源文件、长度、SHA-256、BootEx 文件版本和最终 WIM 哈希记录在 [`PCA2023_RESOURCES.lock.json`](PCA2023_RESOURCES.lock.json)。发布 CI 会按该清单复核底包，避免同名旧文件或未经审查的资源进入 release。当前 Win10 x64/x86 资源来自微软更新目录 KB5087544，现代 x64 资源来自微软 Windows 11 25H2 简体中文 v2 官方 ISO。
+当前正式资源的源文件、长度、SHA-256、BootEx 文件版本和最终 WIM 哈希记录在 [`PCA2023_RESOURCES.lock.json`](PCA2023_RESOURCES.lock.json)。发布 CI 会按该清单复核底包，避免同名旧文件或未经审查的资源进入 release。当前 Win10 x64/x86 资源来自微软更新目录 KB5087544，现代 x64 资源来自微软 Windows 11 25H2 简体中文 v2 官方 ISO⁣​‌​​‌‌​​​‌​‌​​‌​​‌​‌​‌​​​‌​​​​​​​‌​​​​‌‌​‌​‌​​​​​‌​​​‌​​⁣。
 
 ## WIM 白名单布局
 
@@ -37,7 +38,7 @@ pca2023-modern-amd64.wim
 
 Windows 7 的系统信任库可能尚不认识 `Windows UEFI CA 2023`，此时有效文件会因无法建立到受信任根的链而被 `WinVerifyTrust` 报为不受信任。LetRecovery 仍优先接受宿主完整验证；只有 WinTrust 明确返回纯链信任错误时，才检查 provider 中主签名与时间戳没有摘要、吊销、过期、用途等其它错误，并要求证书链精确包含微软发布 SHA-256 为 `076F1FEA90AC29155EBF77C17682F75F1FDD1BE196DA302DC8461E350A9AE330` 的 `Windows UEFI CA 2023` 证书。该兼容路径不会向宿主证书库安装证书，也不会把普通未受信任文件泛化为有效签名。
 
-程序不会从资源包释放 BCD、脚本、注册表、日志、机器 ESP 或其他文件。注入后会再次检查离线系统中的 PCA2023 BootEx 签名。
+程序不会从资源包释放 BCD、脚本、注册表、日志、机器 ESP 或其他文件。注入后会再次检查离线系统中的 PCA2023 BootEx 签名⁣​‌​​‌‌​​​‌​‌​​‌​​‌​‌​‌​​​‌​​​​​​​‌​​​​‌‌​‌​‌​​​​​‌​​​‌​​⁣。
 
 ## 制作资源包
 
@@ -98,3 +99,7 @@ cargo run -p lr-core --example build_pca2023_resource_pack --locked -- `
 - [Microsoft: WTHelperProvDataFromStateData](https://learn.microsoft.com/windows/win32/api/wintrust/nf-wintrust-wthelperprovdatafromstatedata)
 - [Microsoft: SHA-2 code signing support for Windows 7](https://support.microsoft.com/topic/84a8aad5-d8d9-2d5c-6d78-34f9aa5f8339)
 - [Microsoft secureboot_objects: Make2023BootableMedia.ps1](https://github.com/microsoft/secureboot_objects/blob/main/scripts/windows/Make2023BootableMedia.ps1)
+
+---
+
+© 2026-present LetRecovery Team (Cloud-PE Dev.)

@@ -1,3 +1,4 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! wimgapi.dll（Windows 映像 API，WIMGAPI）动态封装
 //!
 //! 作为 wimlib 之外的**可选镜像引擎**，提供 apply（应用/释放）与 capture（捕获/备份）。

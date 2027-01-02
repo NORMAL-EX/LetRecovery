@@ -1,0 +1,22 @@
+LRICONS - NO COPYRIGHT - FREE TO USE
+====================================
+
+License-Identifier: NO_COPYRIGHT
+Project: LRICONS
+Applies to: all SVG icon files and documentation in the LRICONS package.
+
+Copyright: None
+
+All SVG icon files and documentation in this package are released without copyright restrictions.
+
+You may use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies, including for commercial purposes, without attribution, permission, or payment.
+
+You may use these files in personal, educational, open-source, and commercial projects.
+
+Each SVG carries the same declaration in three places:
+
+- data-license="no-copyright" on the root svg element
+- An XML comment beginning "No Copyright - Free to Use"
+- A metadata element with id="license"
+
+No permission, registration, attribution, or additional agreement is required.

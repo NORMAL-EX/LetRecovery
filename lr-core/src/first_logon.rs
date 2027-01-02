@@ -1,12 +1,14 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! Fixed first-logon finalizer shared by Direct and PE installs.
 //!
 //! Windows can suppress SetupComplete.cmd on OEM-key client editions, so Wi-Fi migration and
 //! cleanup run from the built-in unattend FirstLogonCommands path instead. Security UI and curated
 //! AppX cleanup are repeated here to catch packages registered during OOBE. Child console tools are
 //! hidden and checked. App-removal diagnostics do not strand the installation, while the private
-//! staging directory is removed by the parent `cmd.exe` only after this PowerShell process exits,
-//! so the currently executing script cannot make a self-deletion look successful while leaving
-//! the directory behind.
+//! staging directory is removed by `cmd.exe` only after the helper program has exited, so a running
+//! program cannot make a self-deletion look successful while leaving the directory behind. Software
+//! and everything else that waits for the desktop lives in `desktop_stage`, which starts the same
+//! cleanup when it is done.
 
 use std::path::{Path, PathBuf};
 
@@ -15,7 +17,9 @@ use base64::Engine as _;
 use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
-pub const SCRIPT_FILE_NAME: &str = "first-logon-finalize.ps1";
+/// Staged configuration of the native first-logon finalizer (`first_logon_runner`), which
+/// replaced the former `first-logon-finalize.ps1`.
+pub const SCRIPT_FILE_NAME: &str = crate::first_logon_runner::CONFIG_FILE_NAME;
 pub const LAUNCHER_FILE_NAME: &str = "LetRecovery-first-logon.cmd";
 pub const ACCOUNT_HELPER_FILE_NAME: &str = "LetRecovery-account-helper.exe";
 pub const ACCOUNT_HELPER_RUNTIME_FILE_NAME: &str = "vcruntime140.dll";
@@ -45,9 +49,11 @@ const PERSONAL_RESTORE_SHELL_GATE_MAX_BYTES: u64 = 16 * 1024;
 
 const LAUNCHER: &str = r#"@echo off
 setlocal EnableExtensions EnableDelayedExpansion
-set "lr_script=%SystemDrive%\LetRecovery_Scripts\first-logon-finalize.ps1"
+set "lr_script=%SystemDrive%\LetRecovery_Scripts\first-logon.json"
+set "lr_helper=%SystemDrive%\LetRecovery_Scripts\LetRecovery-account-helper.exe"
 if /i "%~1"=="cleanup" goto :cleanup_after_restore
 if /i "%~1"=="sweep" goto :sweep
+if /i "%~1"=="desktop" goto :desktop
 set "lr_log_dir=%ProgramData%\LetRecovery\Logs"
 if not exist "%lr_log_dir%" md "%lr_log_dir%"
 if not exist "%lr_log_dir%" (
@@ -60,19 +66,19 @@ if not exist "%lr_script%" (
   echo First-logon launcher: script missing 2>nul >>"%lr_log%"
   exit /b 3
 )
-set "lr_powershell=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
-set "lr_ec=0"
-if not exist "%lr_powershell%" (
-  echo First-logon launcher: Windows PowerShell is unavailable, optional first-logon work skipped 2>nul >>"%lr_log%"
-  goto :finalizer_done
+if not exist "%lr_helper%" (
+  echo First-logon launcher: helper missing 2>nul >>"%lr_log%"
+  exit /b 3
 )
+rem The finalizer is the staged helper itself and calls Windows APIs directly. It is a GUI program,
+rem so start /wait is required to wait for it and to get its exit code.
+set "lr_ec=0"
 if /i "%~1"=="restore" (
-  "%lr_powershell%" -NoP -NonI -WindowStyle Hidden -ExecutionPolicy Bypass -File "%lr_script%" -PersonalRestoreAtShell
+  start "" /wait "%lr_helper%" --internal-first-logon-at-shell
 ) else (
-  "%lr_powershell%" -NoP -NonI -WindowStyle Hidden -ExecutionPolicy Bypass -File "%lr_script%"
+  start "" /wait "%lr_helper%" --internal-first-logon
 )
 set "lr_ec=!errorlevel!"
-:finalizer_done
 if not "!lr_ec!"=="0" (
   echo First-logon staging cleanup: preserved after failure exit=!lr_ec! 2>nul >>"%lr_log%"
   exit /b !lr_ec!
@@ -85,6 +91,12 @@ if exist "%SystemDrive%\LetRecovery_Scripts\builtin-administrator-transition.pen
 )
 if exist "%SystemDrive%\LetRecovery_Scripts\personal-restore.pending" (
   echo Personal files restore: pre-Explorer gate retained; staging cleanup deferred 2>nul >>"%lr_log%"
+  call :register_sweep
+  exit /b 0
+)
+rem 软件安装等收尾在进入桌面后由辅助程序接着做，做完它自己来清理。
+if exist "%SystemDrive%\LetRecovery_Scripts\desktop-stage.pending" (
+  echo Desktop stage: staging retained until it finishes 2>nul >>"%lr_log%"
   call :register_sweep
   exit /b 0
 )
@@ -122,19 +134,18 @@ if exist "%SystemDrive%\LetRecovery_Scripts" (
     call :register_sweep
     exit /b 3
   )
-  if exist "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" (
-    "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoP -NonI -WindowStyle Hidden -ExecutionPolicy Bypass -Command "Start-Sleep -Milliseconds 500"
-    if not "!errorlevel!"=="0" (
-      exit /b 3
-    )
-  ) else (
-    ping -n 2 127.0.0.1 >nul 2>&1
-  )
+  ping -n 2 127.0.0.1 >nul 2>&1
   goto :retry_cleanup_after_restore
 )
 call :clean_pe_payload
 schtasks /delete /tn "LetRecoveryCleanup" /f >nul 2>&1
 (goto) 2>nul & del /f /q "%~f0" >nul 2>&1
+
+:desktop
+rem 桌面收尾做到一半时重启过：登录后接着做。
+if not exist "%lr_helper%" exit /b 0
+start "" "%lr_helper%" --internal-desktop-stage
+exit /b 0
 
 :register_sweep
 rem 首次登录的工作还没结束（个人文件恢复、内置管理员切换）或清理失败时，登记一个 SYSTEM 计划任务，
@@ -153,6 +164,7 @@ exit /b 0
 
 :sweep
 if exist "%SystemDrive%\LetRecovery_Scripts\builtin-administrator-transition.pending" exit /b 0
+if exist "%SystemDrive%\LetRecovery_Scripts\desktop-stage.pending" exit /b 0
 if exist "%SystemDrive%\LetRecovery_Scripts\personal-restore.pending" exit /b 0
 if exist "%SystemDrive%\LetRecovery_Scripts\personal-restore.failed" goto :sweep_clean
 if exist "%SystemDrive%\LetRecovery_Scripts\personal-restore-shell-gate.state" if not exist "%SystemDrive%\LetRecovery_Scripts\personal-restore.completed" exit /b 0
@@ -246,524 +258,6 @@ pub fn private_wifi_binding_from_install_ini(
     }
 }
 
-const SCRIPT: &str = r#"[CmdletBinding()]
-param(
-  [switch]$PersonalRestoreAtShell
-)
-$ErrorActionPreference = 'Stop'
-# SystemDrive is a drive-relative designator such as `C:`. Path.Combine('C:', 'name') produces
-# `C:name`, whose meaning depends on the process's current directory on that drive. Derive the
-# absolute volume root from the already-absolute SystemRoot instead.
-$systemVolumeRoot = [System.IO.Path]::GetPathRoot($env:SystemRoot)
-if ([string]::IsNullOrWhiteSpace($systemVolumeRoot) -or -not [System.IO.Path]::IsPathRooted($systemVolumeRoot)) {
-  throw 'system volume root is unavailable'
-}
-$directory = [System.IO.Path]::Combine($systemVolumeRoot, 'LetRecovery_Scripts')
-$secHealth = [System.IO.Path]::Combine($directory, 'remove-sec-health-ui.ps1')
-$curated = [System.IO.Path]::Combine($directory, 'remove-curated-appx.ps1')
-$softwareDirectory = [System.IO.Path]::Combine($directory, 'PreinstalledSoftware')
-$softwarePlanBase64 = '__LETRECOVERY_SOFTWARE_PLAN_BASE64__'
-$automationShutdownOnTerminal = __LETRECOVERY_AUTOMATION_SHUTDOWN_ON_TERMINAL__
-$personalRestoreSessionId = '__LETRECOVERY_PERSONAL_RESTORE_SESSION_ID__'
-$temporaryOobeAccountHex = '__LETRECOVERY_TEMPORARY_OOBE_ACCOUNT_HEX__'
-$builtinAdministratorNameHex = '__LETRECOVERY_BUILTIN_ADMINISTRATOR_NAME_HEX__'
-$personalRestoreHelper = [System.IO.Path]::Combine($directory, 'LetRecovery-account-helper.exe')
-$personalRestoreLauncher = [System.IO.Path]::Combine($systemVolumeRoot, 'LetRecovery-first-logon.cmd')
-$personalRestoreShellGate = [System.IO.Path]::Combine($directory, 'personal-restore-shell-gate.state')
-$personalRestoreShellReleased = [System.IO.Path]::Combine($directory, 'personal-restore-shell-gate.released')
-$personalRestoreShellVerified = [System.IO.Path]::Combine($directory, 'personal-restore-shell-verified.receipt')
-$wifi = [System.IO.Path]::Combine($directory, 'LR_WiFi.xml')
-$custom = [System.IO.Path]::Combine($directory, 'firstlogon.bat')
-$logDirectory = [System.IO.Path]::Combine($env:ProgramData, 'LetRecovery', 'Logs')
-$logPath = [System.IO.Path]::Combine($logDirectory, 'FirstLogon-finalize.log')
-[void][System.IO.Directory]::CreateDirectory($logDirectory)
-$finalExitCode = 0
-$builtinTransitionScheduled = $false
-$personalRestoreRestartScheduled = $false
-function Convert-LrUtf16Hex([string]$Value) {
-  if ([string]::IsNullOrWhiteSpace($Value) -or (($Value.Length % 4) -ne 0) -or $Value -notmatch '\A[0-9a-f]+\z') { throw 'invalid LetRecovery UTF-16 hex field' }
-  $builder = New-Object System.Text.StringBuilder -ArgumentList ([int]($Value.Length / 4))
-  for ($offset = 0; $offset -lt $Value.Length; $offset += 4) {
-    [void]$builder.Append([char][System.Convert]::ToUInt16($Value.Substring($offset, 4), 16))
-  }
-  return $builder.ToString()
-}
-function Invoke-LrBoundedProcess([string]$FilePath, [string[]]$ArgumentList, [int]$TimeoutMilliseconds, [string]$Label) {
-  # Wait only for the direct helper process. Start-Process -Wait follows the whole descendant
-  # tree without any timeout, so one stuck or dialog-blocked helper would hold first logon forever.
-  $boundedProcess = Start-Process -FilePath $FilePath -ArgumentList $ArgumentList -WindowStyle Hidden -PassThru
-  # Windows PowerShell 5.1 reports ExitCode only for a Process object that owns its handle.
-  try { $null = $boundedProcess.Handle } catch {}
-  if (-not $boundedProcess.WaitForExit($TimeoutMilliseconds)) {
-    try { $boundedProcess.Kill() } catch {}
-    try { [void]$boundedProcess.WaitForExit(5000) } catch {}
-    [System.IO.File]::AppendAllText($logPath, ("{0}: warning timeout={1}ms`r`n" -f $Label, $TimeoutMilliseconds))
-    return 1460
-  }
-  try { $boundedProcess.WaitForExit() } catch {}
-  $boundedExitCode = $boundedProcess.ExitCode
-  if ($null -eq $boundedExitCode) { return 0 }
-  return [int]$boundedExitCode
-}
-try {
-  if (-not $PersonalRestoreAtShell) {
-  if (-not [string]::IsNullOrWhiteSpace($builtinAdministratorNameHex)) {
-    if (-not [System.IO.File]::Exists($personalRestoreHelper)) { throw 'built-in Administrator transition helper is missing' }
-    $temporaryOobeAccountName = Convert-LrUtf16Hex $temporaryOobeAccountHex
-    if ([string]::Equals([System.Environment]::UserName, $temporaryOobeAccountName, [System.StringComparison]::OrdinalIgnoreCase)) {
-      if (-not [string]::IsNullOrWhiteSpace($personalRestoreSessionId)) {
-        $gateExitCode = Invoke-LrBoundedProcess $personalRestoreHelper @('--internal-activate-personal-restore-shell-gate',$personalRestoreSessionId) 600000 'Personal files restore: Shell gate activation'
-        if ($gateExitCode -ne 0) { throw ('personal-file Shell gate activation failed with exit code {0}' -f $gateExitCode) }
-        [System.IO.File]::AppendAllText($logPath, "Personal files restore: Shell gate armed for final built-in Administrator logon`r`n")
-      }
-      if ([string]::IsNullOrWhiteSpace($personalRestoreSessionId)) {
-        $transitionArguments = @('--internal-begin-builtin-administrator-transition',$builtinAdministratorNameHex,$temporaryOobeAccountHex)
-      } else {
-        $transitionArguments = @('--internal-begin-builtin-administrator-transition-with-personal-restore',$builtinAdministratorNameHex,$temporaryOobeAccountHex,$personalRestoreSessionId)
-      }
-      [System.IO.File]::AppendAllText($logPath, "First-logon transition: requesting pre-desktop restart force_apps_closed=true`r`n")
-      $transitionExitCode = Invoke-LrBoundedProcess $personalRestoreHelper $transitionArguments 600000 'Built-in Administrator transition'
-      if ($transitionExitCode -ne 0) { throw ('built-in Administrator transition failed with exit code {0}' -f $transitionExitCode) }
-      $builtinTransitionScheduled = $true
-      [System.IO.File]::AppendAllText($logPath, "Built-in Administrator transition: restart scheduled`r`n")
-      exit 0
-    }
-    $transitionExitCode = Invoke-LrBoundedProcess $personalRestoreHelper @('--internal-finish-builtin-administrator-transition',$builtinAdministratorNameHex,$temporaryOobeAccountHex) 600000 'Built-in Administrator transition finalization'
-    if ($transitionExitCode -ne 0) { throw ('built-in Administrator transition finalization failed with exit code {0}' -f $transitionExitCode) }
-    [System.IO.File]::AppendAllText($logPath, "Built-in Administrator transition: final account and profile verified`r`n")
-  }
-  if (-not [string]::IsNullOrWhiteSpace($personalRestoreSessionId) -and [string]::IsNullOrWhiteSpace($builtinAdministratorNameHex) -and -not [System.IO.File]::Exists($personalRestoreShellGate)) {
-    if (-not [System.IO.File]::Exists($personalRestoreHelper)) { throw 'personal-file restore helper is missing' }
-    [System.IO.File]::AppendAllText($logPath, "First-logon transition: requesting pre-desktop restart force_apps_closed=true`r`n")
-    $secondLogonExitCode = Invoke-LrBoundedProcess $personalRestoreHelper @('--internal-begin-personal-restore-second-logon',$personalRestoreSessionId) 600000 'Personal files restore: second-logon preparation'
-    if ($secondLogonExitCode -ne 0) { throw ('personal-file second-logon preparation failed with exit code {0}' -f $secondLogonExitCode) }
-    $personalRestoreRestartScheduled = $true
-    [System.IO.File]::AppendAllText($logPath, "Personal files restore: second logon and immediate restart scheduled before desktop`r`n")
-    exit 0
-  }
-  if (-not [string]::IsNullOrWhiteSpace($temporaryOobeAccountHex)) {
-    if (-not [System.IO.File]::Exists($personalRestoreHelper)) { throw 'temporary OOBE account cleanup helper is missing' }
-    $cleanupExitCode = Invoke-LrBoundedProcess $personalRestoreHelper @('--internal-delete-temporary-oobe-account',$temporaryOobeAccountHex) 600000 'Temporary OOBE account cleanup'
-    if ($cleanupExitCode -ne 0) { throw ('temporary OOBE account cleanup failed with exit code {0}' -f $cleanupExitCode) }
-    [System.IO.File]::AppendAllText($logPath, "Temporary OOBE account cleanup: completed`r`n")
-  }
-  if ([System.IO.File]::Exists($personalRestoreHelper)) {
-    $defaultOobeCleanupExitCode = 1
-    try {
-      $defaultOobeCleanupExitCode = Invoke-LrBoundedProcess $personalRestoreHelper @('--internal-cleanup-disabled-defaultuser0') 300000 'Windows default OOBE account cleanup'
-    } catch {
-      [System.IO.File]::AppendAllText($logPath, ("Windows default OOBE account cleanup: warning start_failed={0}`r`n" -f $_.Exception.Message))
-    }
-    if ($defaultOobeCleanupExitCode -ne 0) {
-      [System.IO.File]::AppendAllText($logPath, ("Windows default OOBE account cleanup: warning exit={0}`r`n" -f $defaultOobeCleanupExitCode))
-    } else {
-      [System.IO.File]::AppendAllText($logPath, "Windows default OOBE account cleanup: completed`r`n")
-    }
-  }
-  if (-not [string]::IsNullOrWhiteSpace($personalRestoreSessionId)) {
-    if (-not [System.IO.File]::Exists($personalRestoreShellGate)) { throw 'personal-file Shell gate state is missing on the restore logon' }
-    [System.IO.File]::AppendAllText($logPath, "Personal files restore: starting before Explorer`r`n")
-    $restoreExitCode = Invoke-LrBoundedProcess $personalRestoreHelper @('--internal-restore-personal-files-before-shell',$personalRestoreSessionId) 21600000 'Personal files restore: pre-Explorer restore'
-    if ($restoreExitCode -ne 0) { throw ('pre-Explorer personal-file restore failed with exit code {0}' -f $restoreExitCode) }
-    if (-not [System.IO.File]::Exists($personalRestoreShellReleased)) { throw 'personal-file Shell release receipt is missing' }
-    [System.IO.File]::AppendAllText($logPath, "Personal files restore: verified before Explorer; original Shell released`r`n")
-  }
-  if ([System.IO.File]::Exists($secHealth)) {
-    [System.IO.File]::AppendAllText($logPath, "Windows Security UI cleanup retry: starting`r`n")
-    $process = Start-Process -FilePath ([System.IO.Path]::Combine($env:SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')) -ArgumentList @('-NoP','-NonI','-ExecutionPolicy','Bypass','-File',('"{0}"' -f $secHealth),'-SuppressCurrentSecurityUpdate') -WindowStyle Hidden -PassThru
-    try { $null = $process.Handle } catch {}
-    if (-not $process.WaitForExit(180000)) {
-      try { $process.Kill(); $process.WaitForExit() } catch {}
-      [System.IO.File]::AppendAllText($logPath, "Windows Security UI cleanup retry: warning timeout=180000ms`r`n")
-    } elseif ($process.ExitCode -ne 0) {
-      [System.IO.File]::AppendAllText($logPath, ("Windows Security UI cleanup retry: warning exit={0}`r`n" -f $process.ExitCode))
-    } else {
-      [System.IO.File]::AppendAllText($logPath, "Windows Security UI cleanup retry: completed; see structured removal log for final inventory`r`n")
-    }
-  }
-  if ([System.IO.File]::Exists($curated)) {
-    [System.IO.File]::AppendAllText($logPath, "Preinstalled application verification: starting`r`n")
-    $curatedExitCode = 1
-    try {
-      $curatedExitCode = Invoke-LrBoundedProcess ([System.IO.Path]::Combine($env:SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')) @('-NoP','-NonI','-ExecutionPolicy','Bypass','-File',('"{0}"' -f $curated)) 960000 'Preinstalled application verification'
-    } catch {
-      [System.IO.File]::AppendAllText($logPath, ("Preinstalled application verification: warning start_failed={0}`r`n" -f $_.Exception.Message))
-    }
-    if ($curatedExitCode -ne 0) {
-      [System.IO.File]::AppendAllText($logPath, ("Preinstalled application verification: warning exit={0}`r`n" -f $curatedExitCode))
-    } else {
-      [System.IO.File]::AppendAllText($logPath, "Preinstalled application verification: completed`r`n")
-    }
-  }
-  $softwarePlanJson = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($softwarePlanBase64))
-  # Windows PowerShell 5.1 writes a top-level JSON array as one Object[] pipeline object.
-  # Explicit pipeline enumeration is required; otherwise two packages become one entry whose
-  # properties format as System.Object[] and no real installer path can be resolved.
-  $entries = @()
-  if ($null -ne (Get-Command ConvertFrom-Json -ErrorAction SilentlyContinue)) {
-    $entries = @((ConvertFrom-Json -InputObject $softwarePlanJson) | ForEach-Object { $_ })
-  } elseif ($softwarePlanJson.Trim() -ne '' -and $softwarePlanJson.Trim() -ne '[]') {
-    # Windows 7 ships Windows PowerShell 2.0, which has no JSON support.
-    [System.IO.File]::AppendAllText($logPath, "Preinstalled software: warning skipped because Windows PowerShell 3.0 or later is required; remaining first-logon work continues`r`n")
-  }
-  if ($entries.Count -gt 0) {
-    [System.IO.File]::AppendAllText($logPath, ("Preinstalled software: starting expected={0}`r`n" -f $entries.Count))
-    $softwareFailures = New-Object 'System.Collections.Generic.List[string]'
-    foreach ($entry in @($entries)) {
-      $filename = [string]$entry.filename
-      if ([string]::IsNullOrWhiteSpace($filename) -or [System.IO.Path]::GetFileName($filename) -ne $filename) {
-        $softwareFailures.Add(("{0}:invalid filename" -f $entry.id))
-        [System.IO.File]::AppendAllText($logPath, ("Preinstalled software: failed id={0} detail=invalid filename`r`n" -f $entry.id))
-        continue
-      }
-      $installer = [System.IO.Path]::Combine($softwareDirectory, $filename)
-      $installed = $false
-      $lastSoftwareError = $null
-      for ($attempt = 1; $attempt -le 3 -and -not $installed; $attempt++) {
-        try {
-          if (-not [System.IO.File]::Exists($installer)) { throw 'installer is missing' }
-          if ([string]$entry.program -eq 'installer') {
-            $program = $installer
-          } elseif ([string]$entry.program -eq 'msiexec') {
-            $program = [System.IO.Path]::Combine($env:SystemRoot, 'System32', 'msiexec.exe')
-          } else {
-            throw 'unsupported program kind'
-          }
-          $arguments = @($entry.arguments | ForEach-Object {
-            $argument = [string]$_
-            if ($argument -eq '__LETRECOVERY_FIRST_LOGON_INSTALLER__') { $installer } else { $argument }
-          })
-          if ($arguments.Count -gt 0) {
-            $process = Start-Process -FilePath $program -ArgumentList $arguments -WindowStyle Hidden -PassThru
-          } else {
-            $process = Start-Process -FilePath $program -WindowStyle Hidden -PassThru
-          }
-          # Windows PowerShell 5.1 reports ExitCode only for a Process object that owns its handle.
-          try { $null = $process.Handle } catch {}
-          if (-not $process.WaitForExit(1800000)) {
-            try { $process.Kill(); $process.WaitForExit() } catch {}
-            throw 'installer timed out after 1800000ms'
-          }
-          $installerExitCode = $process.ExitCode
-          if ($null -eq $installerExitCode) { $installerExitCode = 0 }
-          if (@(0, 1641, 3010) -notcontains $installerExitCode) {
-            throw ('installer exit code {0}' -f $installerExitCode)
-          }
-          $installed = $true
-          [System.IO.File]::AppendAllText($logPath, ("Preinstalled software: completed id={0} attempt={1} exit={2}`r`n" -f $entry.id, $attempt, $installerExitCode))
-        } catch {
-          $lastSoftwareError = $_.Exception.Message
-          if ($attempt -lt 3) {
-            [System.IO.File]::AppendAllText($logPath, ("Preinstalled software: retry id={0} attempt={1}/3 detail={2}`r`n" -f $entry.id, $attempt, $lastSoftwareError))
-            Start-Sleep -Seconds 5
-          }
-        }
-      }
-      if (-not $installed) {
-        $softwareFailures.Add(("{0}:{1}" -f $entry.id, $lastSoftwareError))
-        [System.IO.File]::AppendAllText($logPath, ("Preinstalled software: warning id={0} attempts=3 detail={1}`r`n" -f $entry.id, $lastSoftwareError))
-      }
-      try { if ($installed -and [System.IO.File]::Exists($installer)) { [System.IO.File]::Delete($installer) } } catch {
-        [System.IO.File]::AppendAllText($logPath, ("Preinstalled software: warning id={0} cleanup={1}`r`n" -f $entry.id, $_.Exception.Message))
-      }
-    }
-    if ($softwareFailures.Count -ne 0) {
-      [System.IO.File]::AppendAllText($logPath, ("Preinstalled software: warning failed={0} detail={1}; remaining first-logon work continues`r`n" -f $softwareFailures.Count, ([string]::Join('; ', $softwareFailures))))
-    } else {
-      [System.IO.File]::AppendAllText($logPath, ("Preinstalled software: finished completed={0}`r`n" -f $entries.Count))
-    }
-  }
-  if ([System.IO.File]::Exists($wifi)) {
-    try {
-    [System.IO.File]::AppendAllText($logPath, "Wi-Fi profile import: starting`r`n")
-    if (-not ('LetRecovery.NativeWifiProfile' -as [type])) {
-      Add-Type -TypeDefinition @'
-using System;
-using System.Collections.Generic;
-using System.IO;
-using System.Runtime.InteropServices;
-using System.Xml;
-
-namespace LetRecovery {
-  public static class NativeWifiProfile {
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct WLAN_INTERFACE_INFO {
-      public Guid InterfaceGuid;
-      [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string Description;
-      public int State;
-    }
-
-    [DllImport("wlanapi.dll")]
-    private static extern uint WlanOpenHandle(uint version, IntPtr reserved, out uint negotiated, out IntPtr handle);
-    [DllImport("wlanapi.dll")]
-    private static extern uint WlanEnumInterfaces(IntPtr handle, IntPtr reserved, out IntPtr list);
-    [DllImport("wlanapi.dll", CharSet = CharSet.Unicode)]
-    private static extern uint WlanSetProfile(IntPtr handle, ref Guid guid, uint flags, string xml, string security, bool overwrite, IntPtr reserved, out uint reason);
-    [DllImport("wlanapi.dll", CharSet = CharSet.Unicode)]
-    private static extern uint WlanGetProfile(IntPtr handle, ref Guid guid, string name, IntPtr reserved, out IntPtr xml, ref uint flags, out uint access);
-    [DllImport("wlanapi.dll")]
-    private static extern void WlanFreeMemory(IntPtr memory);
-    [DllImport("wlanapi.dll")]
-    private static extern uint WlanCloseHandle(IntPtr handle, IntPtr reserved);
-
-    private static string ProfileName(string xml) {
-      XmlDocument document = new XmlDocument();
-      document.PreserveWhitespace = true;
-      document.LoadXml(xml);
-      XmlNode node = document.SelectSingleNode("/*[local-name()='WLANProfile']/*[local-name()='name']");
-      if (node == null || String.IsNullOrEmpty(node.InnerText.Trim())) throw new InvalidDataException("Wi-Fi profile has no name");
-      return node.InnerText.Trim();
-    }
-
-    public static string Import(string path) {
-      string source = File.ReadAllText(path);
-      string name = ProfileName(source);
-      IntPtr handle = IntPtr.Zero;
-      IntPtr list = IntPtr.Zero;
-      uint negotiated;
-      uint open = WlanOpenHandle(2, IntPtr.Zero, out negotiated, out handle);
-      if (open != 0) throw new InvalidOperationException("WlanOpenHandle=" + open);
-      try {
-        uint enumerate = WlanEnumInterfaces(handle, IntPtr.Zero, out list);
-        if (enumerate != 0) throw new InvalidOperationException("WlanEnumInterfaces=" + enumerate);
-        int count = Marshal.ReadInt32(list, 0);
-        if (count <= 0) throw new InvalidOperationException("WlanEnumInterfaces returned no wireless interface");
-        int size = Marshal.SizeOf(typeof(WLAN_INTERFACE_INFO));
-        List<string> errors = new List<string>();
-        int verified = 0;
-        for (int index = 0; index < count; index++) {
-          WLAN_INTERFACE_INFO info = (WLAN_INTERFACE_INFO)Marshal.PtrToStructure(new IntPtr(list.ToInt64() + 8L + ((long)index * size)), typeof(WLAN_INTERFACE_INFO));
-          uint reason;
-          uint set = WlanSetProfile(handle, ref info.InterfaceGuid, 0, source, null, true, IntPtr.Zero, out reason);
-          if (set != 0) { errors.Add("set=" + set + "/reason=" + reason); continue; }
-          IntPtr returned = IntPtr.Zero;
-          try {
-            uint flags = 0;
-            uint access;
-            uint get = WlanGetProfile(handle, ref info.InterfaceGuid, name, IntPtr.Zero, out returned, ref flags, out access);
-            if (get != 0 || returned == IntPtr.Zero) { errors.Add("readback=" + get); continue; }
-            string actual = Marshal.PtrToStringUni(returned);
-            if (!String.Equals(ProfileName(actual), name, StringComparison.Ordinal)) { errors.Add("readback-name-mismatch"); continue; }
-            verified++;
-          } finally {
-            if (returned != IntPtr.Zero) WlanFreeMemory(returned);
-          }
-        }
-        if (verified == 0) throw new InvalidOperationException("no interface accepted and read back the profile; " + String.Join(",", errors.ToArray()));
-        return "verified interfaces=" + verified;
-      } finally {
-        if (list != IntPtr.Zero) WlanFreeMemory(list);
-        if (handle != IntPtr.Zero) {
-          uint close = WlanCloseHandle(handle, IntPtr.Zero);
-          if (close != 0) throw new InvalidOperationException("WlanCloseHandle=" + close);
-        }
-      }
-    }
-  }
-}
-'@ -ReferencedAssemblies @('System.dll','System.Xml.dll')
-    }
-    $wifiResult = $null
-    $wifiError = $null
-    for ($attempt = 1; $attempt -le 12; $attempt++) {
-      try {
-        $wifiResult = [LetRecovery.NativeWifiProfile]::Import($wifi)
-        break
-      } catch {
-        $wifiError = $_.Exception.Message
-        if ($attempt -lt 12) { Start-Sleep -Seconds 5 }
-      }
-    }
-    if ($null -eq $wifiResult) {
-      [System.IO.File]::AppendAllText($logPath, ("Wi-Fi profile import: warning failed after bounded retries: {0}; remaining first-logon work continues`r`n" -f $wifiError))
-    } else {
-      [System.IO.File]::AppendAllText($logPath, ("Wi-Fi profile import: {0}`r`n" -f $wifiResult))
-    }
-  } catch {
-      [System.IO.File]::AppendAllText($logPath, ("Wi-Fi profile import: warning {0}; remaining first-logon work continues`r`n" -f $_.Exception.Message))
-    }
-  }
-  if ([System.IO.File]::Exists($custom)) {
-    [System.IO.File]::AppendAllText($logPath, "Custom first-logon script: starting`r`n")
-    $customExitCode = Invoke-LrBoundedProcess $env:ComSpec @('/d','/c',('call "{0}"' -f $custom)) 7200000 'Custom first-logon script'
-    if ($customExitCode -ne 0) { throw ('custom first-logon script failed with exit code {0}' -f $customExitCode) }
-  }
-  }
-  if ($PersonalRestoreAtShell) {
-    if ([string]::IsNullOrWhiteSpace($personalRestoreSessionId)) { throw 'personal-file Explorer-stage restore is not configured' }
-    [System.IO.File]::AppendAllText($logPath, "Personal files restore: starting`r`n")
-    if (-not [System.IO.File]::Exists($personalRestoreHelper)) { throw 'personal-file restore helper is missing' }
-    $restoreStdout = [System.IO.Path]::Combine($directory, 'personal-restore.stdout.txt')
-    $restoreStderr = [System.IO.Path]::Combine($directory, 'personal-restore.stderr.txt')
-    try {
-      [System.IO.File]::Delete($restoreStdout)
-      [System.IO.File]::Delete($restoreStderr)
-      # LetRecoveryPE.exe uses the GUI subsystem. PowerShell's call operator does not provide a
-      # reliable synchronous exit code for GUI applications, so use an explicit process handle.
-      $restoreProcess = Start-Process -FilePath $personalRestoreHelper -ArgumentList @('--internal-restore-personal-files-at-shell',$personalRestoreSessionId) -WindowStyle Hidden -RedirectStandardOutput $restoreStdout -RedirectStandardError $restoreStderr -Wait -PassThru
-      foreach ($outputPath in @($restoreStdout,$restoreStderr)) {
-        if ([System.IO.File]::Exists($outputPath)) {
-          foreach ($line in [System.IO.File]::ReadAllLines($outputPath)) {
-            [System.IO.File]::AppendAllText($logPath, ("Personal files restore: {0}`r`n" -f [string]$line))
-          }
-        }
-      }
-      if ($restoreProcess.ExitCode -ne 0) { throw ('personal-file restore helper failed with exit code {0}' -f $restoreProcess.ExitCode) }
-    } finally {
-      try { [System.IO.File]::Delete($restoreStdout) } catch {}
-      try { [System.IO.File]::Delete($restoreStderr) } catch {}
-    }
-    [System.IO.File]::AppendAllText($logPath, "Personal files restore: completed`r`n")
-  } elseif (-not [string]::IsNullOrWhiteSpace($personalRestoreSessionId) -and -not [System.IO.File]::Exists($personalRestoreShellReleased)) {
-    throw 'personal-file restore did not produce the pre-Explorer Shell release receipt'
-  }
-  # The Explorer-stage worker runs after the main finalizer has already retired the
-  # one-shot autologon, deleted the LSA secret, and removed the transition marker.
-  # It must only restore personal files; repeating credential retirement would turn
-  # that successful cleanup into a false failure because the marker is intentionally gone.
-  if (-not $PersonalRestoreAtShell -and -not [string]::IsNullOrWhiteSpace($builtinAdministratorNameHex)) {
-    $retireExitCode = Invoke-LrBoundedProcess $personalRestoreHelper @('--internal-retire-builtin-administrator-transition',$builtinAdministratorNameHex,$temporaryOobeAccountHex) 600000 'Built-in Administrator transition retirement'
-    if ($retireExitCode -ne 0) { throw ('built-in Administrator transition retirement failed with exit code {0}' -f $retireExitCode) }
-    [System.IO.File]::AppendAllText($logPath, "Built-in Administrator transition: temporary autologon retired`r`n")
-  }
-  if (-not $PersonalRestoreAtShell -and -not [string]::IsNullOrWhiteSpace($personalRestoreSessionId)) {
-    $shellVerificationDeadline = [DateTime]::UtcNow.AddSeconds(90)
-    $verifiedShellPid = 0
-    do {
-      if ([System.IO.File]::Exists($personalRestoreShellVerified)) {
-        $verifiedShellReceipt = [System.IO.File]::ReadAllText($personalRestoreShellVerified, (New-Object System.Text.UTF8Encoding -ArgumentList $false, $true))
-        $verifiedShellMatch = [regex]::Match($verifiedShellReceipt, '\A([0-9a-f]{32}):([1-9][0-9]{0,9})\z')
-        if ($verifiedShellMatch.Success -and [string]::Equals($verifiedShellMatch.Groups[1].Value, $personalRestoreSessionId, [System.StringComparison]::Ordinal)) {
-          $verifiedShellPid = [uint32]$verifiedShellMatch.Groups[2].Value
-          break
-        }
-      }
-      if ([DateTime]::UtcNow -ge $shellVerificationDeadline) {
-        throw 'verified current-session Explorer Shell receipt timed out'
-      }
-      Start-Sleep -Milliseconds 100
-    } while ($true)
-    [System.IO.File]::AppendAllText($logPath, ("Personal files restore: verified current-session Explorer shell pid={0}`r`n" -f $verifiedShellPid))
-  }
-  [System.IO.File]::AppendAllText($logPath, "First-logon finalization: completed`r`n")
-} catch {
-  [System.IO.File]::AppendAllText($logPath, ('First-logon finalization: failed: {0}`r`n' -f $_.Exception.Message))
-  if (-not [string]::IsNullOrWhiteSpace($personalRestoreSessionId) -and [System.IO.File]::Exists($personalRestoreShellGate) -and -not [System.IO.File]::Exists($personalRestoreShellReleased) -and [System.IO.File]::Exists($personalRestoreHelper)) {
-    try {
-      $retryExitCode = Invoke-LrBoundedProcess $personalRestoreHelper @('--internal-rearm-personal-restore-before-shell',$personalRestoreSessionId) 600000 'Personal files restore: retry RunOnce rearm'
-      [System.IO.File]::AppendAllText($logPath, ("Personal files restore: retry RunOnce rearm exit={0}`r`n" -f $retryExitCode))
-    } catch {
-      [System.IO.File]::AppendAllText($logPath, ('Personal files restore: retry RunOnce rearm failed: {0}`r`n' -f $_.Exception.Message))
-    }
-  }
-  [Console]::Error.WriteLine(('LETRECOVERY_FIRST_LOGON_FAILURE {0}' -f $_.Exception.Message))
-  $finalExitCode = 3
-} finally {
-  [System.IO.File]::AppendAllText($logPath, "First-logon staging cleanup: deferred until the PowerShell process exits`r`n")
-  # 匿名安装统计：新系统已进入桌面。只在不再需要重启时启动一个隐藏的后台 PowerShell，
-  # 等网络可用后发送“安装成功”（最多等 6 小时）。凭据文件读取后立即删除，上报脚本只存在于
-  # 内存（-EncodedCommand），不会在系统里留下任何文件或计划任务。
-  if (-not $builtinTransitionScheduled -and -not $personalRestoreRestartScheduled) {
-    try {
-      $lrReportPath = Join-Path $PSScriptRoot 'install-report.json'
-      if (Test-Path -LiteralPath $lrReportPath) {
-        $lrReport = [System.IO.File]::ReadAllText($lrReportPath) | ConvertFrom-Json
-        Remove-Item -LiteralPath $lrReportPath -Force -ErrorAction SilentlyContinue
-        if ([string]$lrReport.install_id -match '^[0-9a-f]{32}$' -and [string]$lrReport.token -match '^[0-9a-f]{64}$') {
-          $lrReporter = @'
-$ErrorActionPreference = 'SilentlyContinue'
-try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072 } catch {}
-$body = '{"protocol":2,"event":"succeeded","install_id":"__LR_INSTALL_ID__","token":"__LR_INSTALL_TOKEN__","reason":"desktop"}'
-$deadline = (Get-Date).AddHours(6)
-while ((Get-Date) -lt $deadline) {
-  try {
-    $response = Invoke-RestMethod -Method Post -Uri 'https://api.cloud-pe.cn/v1/install' -ContentType 'application/json' -Body $body -TimeoutSec 20
-    if ($response.ok) { break }
-  } catch {
-    $code = 0
-    try { $code = [int]$_.Exception.Response.StatusCode } catch {}
-    if ($code -ge 400 -and $code -lt 500 -and $code -ne 429) { break }
-  }
-  Start-Sleep -Seconds 60
-}
-'@
-          $lrReporter = $lrReporter.Replace('__LR_INSTALL_ID__', [string]$lrReport.install_id).Replace('__LR_INSTALL_TOKEN__', [string]$lrReport.token)
-          $lrEncoded = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($lrReporter))
-          $lrPowerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-          Start-Process -FilePath $lrPowerShell -ArgumentList @('-NoProfile','-NonInteractive','-WindowStyle','Hidden','-ExecutionPolicy','Bypass','-EncodedCommand',$lrEncoded) -WindowStyle Hidden
-          [System.IO.File]::AppendAllText($logPath, "Install report: background success reporter started`r`n")
-        }
-      }
-    } catch {
-      [System.IO.File]::AppendAllText($logPath, ('Install report: skipped: {0}`r`n' -f $_.Exception.Message))
-    }
-  }
-  if (-not $builtinTransitionScheduled -and -not $personalRestoreRestartScheduled -and $automationShutdownOnTerminal -and ([string]::IsNullOrWhiteSpace($personalRestoreSessionId) -or $PersonalRestoreAtShell -or [System.IO.File]::Exists($personalRestoreShellReleased))) {
-    try {
-      if (-not ('LetRecovery.AutomationPower' -as [type])) {
-        Add-Type -TypeDefinition @'
-using System;
-using System.ComponentModel;
-using System.Runtime.InteropServices;
-
-namespace LetRecovery {
-  public static class AutomationPower {
-    [StructLayout(LayoutKind.Sequential)] private struct LUID { public uint LowPart; public int HighPart; }
-    [StructLayout(LayoutKind.Sequential)] private struct LUID_AND_ATTRIBUTES { public LUID Luid; public uint Attributes; }
-    [StructLayout(LayoutKind.Sequential)] private struct TOKEN_PRIVILEGES { public uint PrivilegeCount; public LUID_AND_ATTRIBUTES Privileges; }
-
-    [DllImport("kernel32.dll")] private static extern IntPtr GetCurrentProcess();
-    [DllImport("kernel32.dll", SetLastError=true)] private static extern bool CloseHandle(IntPtr handle);
-    [DllImport("kernel32.dll")] private static extern void SetLastError(uint error);
-    [DllImport("advapi32.dll", SetLastError=true)] private static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
-    [DllImport("advapi32.dll", CharSet=CharSet.Unicode, SetLastError=true)] private static extern bool LookupPrivilegeValue(string system, string name, out LUID luid);
-    [DllImport("advapi32.dll", SetLastError=true)] private static extern bool AdjustTokenPrivileges(IntPtr token, bool disableAll, ref TOKEN_PRIVILEGES privileges, uint length, IntPtr previous, IntPtr returnedLength);
-    [DllImport("advapi32.dll", CharSet=CharSet.Unicode, SetLastError=true)] private static extern bool InitiateSystemShutdownEx(string machine, string message, uint timeout, bool forceAppsClosed, bool rebootAfterShutdown, uint reason);
-
-    public static void Schedule() {
-      const uint TOKEN_QUERY = 0x0008;
-      const uint TOKEN_ADJUST_PRIVILEGES = 0x0020;
-      const uint SE_PRIVILEGE_ENABLED = 0x0002;
-      const int ERROR_NOT_ALL_ASSIGNED = 1300;
-      const int ERROR_SHUTDOWN_IN_PROGRESS = 1115;
-      const uint REASON_APPLICATION_INSTALLATION_PLANNED = 0x80040002;
-      IntPtr token;
-      if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_ADJUST_PRIVILEGES, out token)) throw new Win32Exception(Marshal.GetLastWin32Error(), "OpenProcessToken");
-      try {
-        LUID luid;
-        if (!LookupPrivilegeValue(null, "SeShutdownPrivilege", out luid)) throw new Win32Exception(Marshal.GetLastWin32Error(), "LookupPrivilegeValue");
-        TOKEN_PRIVILEGES privileges = new TOKEN_PRIVILEGES();
-        privileges.PrivilegeCount = 1;
-        privileges.Privileges.Luid = luid;
-        privileges.Privileges.Attributes = SE_PRIVILEGE_ENABLED;
-        SetLastError(0);
-        if (!AdjustTokenPrivileges(token, false, ref privileges, 0, IntPtr.Zero, IntPtr.Zero)) throw new Win32Exception(Marshal.GetLastWin32Error(), "AdjustTokenPrivileges");
-        int privilegeError = Marshal.GetLastWin32Error();
-        if (privilegeError == ERROR_NOT_ALL_ASSIGNED) throw new Win32Exception(privilegeError, "SeShutdownPrivilege is not assigned");
-        if (privilegeError != 0) throw new Win32Exception(privilegeError, "AdjustTokenPrivileges");
-        if (!InitiateSystemShutdownEx(null, "LetRecovery automation finished; this test machine will power off.", 300, false, false, REASON_APPLICATION_INSTALLATION_PLANNED)) {
-          int shutdownError = Marshal.GetLastWin32Error();
-          if (shutdownError != ERROR_SHUTDOWN_IN_PROGRESS) throw new Win32Exception(shutdownError, "InitiateSystemShutdownEx");
-        }
-      } finally {
-        if (token != IntPtr.Zero) CloseHandle(token);
-      }
-    }
-  }
-}
-'@
-      }
-      [LetRecovery.AutomationPower]::Schedule()
-      [System.IO.File]::AppendAllText($logPath, "Automation shutdown: accepted timeout=300s force_apps_closed=false reboot=false`r`n")
-    } catch {
-      [System.IO.File]::AppendAllText($logPath, ("Automation shutdown: failed detail={0}`r`n" -f $_.Exception.Message))
-      if ($finalExitCode -eq 0) { $finalExitCode = 4 }
-    }
-  }
-}
-exit $finalExitCode
-"#;
-
 /// cmd.exe resolves `goto :label` by rescanning the batch file, and that scan is unreliable for
 /// LF-only files. Rust normalizes the literal to LF, so the staged launcher is written with the
 /// Windows CRLF line endings cmd.exe expects.
@@ -838,7 +332,7 @@ pub fn stage_with_software_shutdown_and_personal_restore_and_builtin(
         &directory,
         builtin_transition.map(|transition| transition.password),
     )?;
-    let rendered = rendered_script(
+    let rendered = rendered_config(
         packages,
         automation_shutdown_on_terminal,
         personal_restore_session_id,
@@ -849,7 +343,7 @@ pub fn stage_with_software_shutdown_and_personal_restore_and_builtin(
     let temporary = crate::scoped_temp_file::ScopedTempFile::create_in(
         &directory,
         "lr-first-logon",
-        "ps1",
+        "json",
         rendered.as_bytes(),
     )?;
     temporary.persist_replace(&target)?;
@@ -918,7 +412,7 @@ fn stage_builtin_transition_secret(
     Ok(())
 }
 
-fn rendered_script(
+fn rendered_config(
     packages: &[crate::software_install::SelectedSoftwarePackage],
     automation_shutdown_on_terminal: bool,
     personal_restore_session_id: Option<&str>,
@@ -930,7 +424,6 @@ fn rendered_script(
         validate_personal_restore_session_id(personal_restore_session_id)?;
     }
     let plan = crate::software_install::first_logon_plan_bytes(packages)?;
-    let encoded = base64::engine::general_purpose::STANDARD.encode(plan);
     let temporary_oobe_account_hex = match temporary_oobe_account_name {
         Some(account_name) => {
             crate::unattend_account::validate_temporary_oobe_account_name(account_name)
@@ -948,28 +441,15 @@ fn rendered_script(
     if builtin_administrator_name_hex.is_empty() != temporary_oobe_account_hex.is_empty() {
         anyhow::bail!("built-in Administrator transition requires both account identities");
     }
-    Ok(SCRIPT
-        .replace("__LETRECOVERY_SOFTWARE_PLAN_BASE64__", &encoded)
-        .replace(
-            "__LETRECOVERY_AUTOMATION_SHUTDOWN_ON_TERMINAL__",
-            if automation_shutdown_on_terminal {
-                "$true"
-            } else {
-                "$false"
-            },
-        )
-        .replace(
-            "__LETRECOVERY_PERSONAL_RESTORE_SESSION_ID__",
-            personal_restore_session_id,
-        )
-        .replace(
-            "__LETRECOVERY_TEMPORARY_OOBE_ACCOUNT_HEX__",
-            &temporary_oobe_account_hex,
-        )
-        .replace(
-            "__LETRECOVERY_BUILTIN_ADMINISTRATOR_NAME_HEX__",
-            &builtin_administrator_name_hex,
-        ))
+    let config = crate::first_logon_runner::FirstLogonConfig {
+        schema: crate::first_logon_runner::CONFIG_SCHEMA,
+        software_plan: serde_json::from_slice(&plan).context("parse first-logon software plan")?,
+        automation_shutdown_on_terminal,
+        personal_restore_session_id: personal_restore_session_id.to_owned(),
+        temporary_oobe_account_hex,
+        builtin_administrator_name_hex,
+    };
+    String::from_utf8(config.to_bytes()?).context("first-logon configuration is not UTF-8")
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1575,6 +1055,16 @@ fn personal_restore_task_xml(
     account_sid: &str,
 ) -> Result<String> {
     validate_personal_restore_session_id(session_id)?;
+    let launcher = personal_restore_launcher_path(directory)?;
+    logon_task_xml(
+        "Restore LetRecovery personal files before Windows Explorer starts.",
+        account_sid,
+        &personal_restore_task_arguments(&launcher, session_id)?,
+    )
+}
+
+/// 这个用户登录时以最高权限运行 `cmd.exe <arguments>` 的计划任务
+fn logon_task_xml(description: &str, account_sid: &str, arguments: &str) -> Result<String> {
     if account_sid.is_empty()
         || account_sid.len() > 184
         || !account_sid.starts_with("S-1-")
@@ -1584,10 +1074,7 @@ fn personal_restore_task_xml(
     {
         anyhow::bail!("personal-file restore task account SID is invalid");
     }
-    let launcher = personal_restore_launcher_path(directory)?;
     let command_interpreter = crate::windows_compat::system_directory()?.join("cmd.exe");
-    let description = "Restore LetRecovery personal files before Windows Explorer starts.";
-    let arguments = personal_restore_task_arguments(&launcher, session_id)?;
     let triggers = format!(
         "<Triggers><LogonTrigger><Enabled>true</Enabled><UserId>{}</UserId></LogonTrigger></Triggers>",
         xml_text(account_sid)
@@ -1605,7 +1092,7 @@ fn personal_restore_task_xml(
         triggers = triggers,
         sid = xml_text(account_sid),
         command = xml_text(&command_interpreter.to_string_lossy()),
-        arguments = xml_text(&arguments),
+        arguments = xml_text(arguments),
     ))
 }
 
@@ -1667,26 +1154,32 @@ fn connect_task_scheduler() -> Result<(
 
 #[cfg(windows)]
 fn register_personal_restore_logon_task(session_id: &str, account_name: &str) -> Result<()> {
+    let directory = personal_restore_state_directory()?;
+    let account_sid = crate::windows_accounts::local_account_sid_string(account_name)
+        .map_err(anyhow::Error::from)?;
+    register_logon_task(
+        &personal_restore_task_name(session_id)?,
+        &personal_restore_task_xml(&directory, session_id, &account_sid)?,
+        &account_sid,
+    )
+}
+
+/// TaskFolder::RegisterTask is available from Vista. Microsoft defines logon type 3 as an
+/// already-existing interactive token and explicitly warns that a group passed with type 3
+/// registers but never runs. Every task is bound to the exact local-user SID with no stored
+/// password, and HighestAvailable lets the worker run elevated without a UAC prompt.
+#[cfg(windows)]
+fn register_logon_task(task_name: &str, xml: &str, account_sid: &str) -> Result<()> {
     use windows::core::{BSTR, VARIANT};
     use windows::Win32::System::TaskScheduler::{
         TASK_CREATE_OR_UPDATE, TASK_LOGON_INTERACTIVE_TOKEN,
     };
 
-    let directory = personal_restore_state_directory()?;
-    let account_sid = crate::windows_accounts::local_account_sid_string(account_name)
-        .map_err(anyhow::Error::from)?;
     let (_apartment, root) = connect_task_scheduler()?;
-    let user = VARIANT::from(BSTR::from(account_sid.as_str()));
+    let user = VARIANT::from(BSTR::from(account_sid));
     let empty = VARIANT::default();
-    // TaskFolder::RegisterTask is available from Vista. Microsoft defines logon type 3 as an
-    // already-existing interactive token and explicitly warns that a group passed with type 3
-    // registers but never runs. Bind both tasks to the exact local-user SID with no stored
-    // password. Winlogon owns the ordinary-token visible Shell helper; this
-    // HighestAvailable task only performs the privileged restore work without a UAC prompt.
-    let task_name = personal_restore_task_name(session_id)?;
-    let xml = personal_restore_task_xml(&directory, session_id, &account_sid)?;
-    let task_name_bstr = BSTR::from(task_name.as_str());
-    let xml_bstr = BSTR::from(xml.as_str());
+    let task_name_bstr = BSTR::from(task_name);
+    let xml_bstr = BSTR::from(xml);
     let registered = unsafe {
         root.RegisterTask(
             &task_name_bstr,
@@ -1698,27 +1191,62 @@ fn register_personal_restore_logon_task(session_id: &str, account_name: &str) ->
             &empty,
         )
     }
-    .context("ITaskFolder::RegisterTask(personal restore)")?;
+    .with_context(|| format!("ITaskFolder::RegisterTask({task_name})"))?;
     let expected_path = BSTR::from(format!(r"\{task_name}"));
     if unsafe { registered.Path() }? != expected_path || unsafe { registered.Enabled() }?.0 == 0 {
-        anyhow::bail!("personal-file restore task registration readback mismatch");
+        anyhow::bail!("logon task {task_name} registration readback mismatch");
     }
     let definition = unsafe { registered.Definition() }?;
     let mut actual_xml = BSTR::new();
     unsafe { definition.XmlText(&mut actual_xml) }?;
     let actual_xml = actual_xml.to_string();
     for required in [
-        account_sid.as_str(),
+        account_sid,
         "InteractiveToken",
         "HighestAvailable",
         LAUNCHER_FILE_NAME,
     ] {
         if !actual_xml.contains(required) {
-            anyhow::bail!("personal-file restore task XML readback omitted {required}");
+            anyhow::bail!("logon task {task_name} XML readback omitted {required}");
         }
     }
     Ok(())
 }
+
+/// 桌面收尾做到一半时重启了，下次登录接着做
+const DESKTOP_STAGE_TASK_NAME: &str = "LetRecovery Desktop Stage";
+
+#[cfg(windows)]
+pub(crate) fn register_desktop_stage_task() -> Result<()> {
+    let account =
+        crate::windows_accounts::current_local_account_name().map_err(anyhow::Error::from)?;
+    let account_sid =
+        crate::windows_accounts::local_account_sid_string(&account).map_err(anyhow::Error::from)?;
+    let launcher = personal_restore_launcher_path(&personal_restore_state_directory()?)?;
+    let xml = logon_task_xml(
+        "Finish LetRecovery setup after a restart.",
+        &account_sid,
+        &format!(r#"/d /c call "{}" desktop"#, launcher.display()),
+    )?;
+    register_logon_task(DESKTOP_STAGE_TASK_NAME, &xml, &account_sid)
+}
+
+#[cfg(windows)]
+pub(crate) fn delete_desktop_stage_task() {
+    use windows::core::BSTR;
+    if let Ok((_apartment, root)) = connect_task_scheduler() {
+        // 没有登记过也会失败，不用管
+        let _ = unsafe { root.DeleteTask(&BSTR::from(DESKTOP_STAGE_TASK_NAME), 0) };
+    }
+}
+
+#[cfg(not(windows))]
+pub(crate) fn register_desktop_stage_task() -> Result<()> {
+    anyhow::bail!("Task Scheduler is unavailable on this platform")
+}
+
+#[cfg(not(windows))]
+pub(crate) fn delete_desktop_stage_task() {}
 
 #[cfg(not(windows))]
 fn register_personal_restore_logon_task(_session_id: &str, _account_name: &str) -> Result<()> {
@@ -1896,7 +1424,7 @@ fn personal_restore_state_directory() -> Result<PathBuf> {
 }
 
 #[cfg(windows)]
-fn current_session_shell_process_id() -> Result<Option<u32>> {
+pub(crate) fn current_session_shell_process_id() -> Result<Option<u32>> {
     use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
     use windows::Win32::System::Threading::GetCurrentProcessId;
     use windows::Win32::UI::WindowsAndMessaging::{GetShellWindow, GetWindowThreadProcessId};
@@ -1924,63 +1452,110 @@ fn current_session_shell_process_id() -> Result<Option<u32>> {
     Ok(Some(shell_process_id))
 }
 
-#[cfg(windows)]
-#[derive(Clone, Debug, Eq, PartialEq)]
-enum PersonalRestoreProgressPhase {
+/// 恢复个人文件进行到哪一步
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RestoreStep {
     Restoring,
     Verifying,
     StartingDesktop,
-    Failed(String),
+    /// 没有完成；重新启动后可以再试
+    Failed,
 }
 
-#[cfg(windows)]
-struct PersonalRestoreProgressWindow {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RestoreProgress {
+    pub step: RestoreStep,
+    pub percent: u8,
+}
+
+/// 桌面启动之前，界面靠它知道个人文件恢复得怎么样了。只读：真正的恢复、放行桌面和核对都由有权限的那个进程做，
+/// 进度写在暂存目录的几个状态文件里。画面由两端的程序用 `next_ui::toast` 显示
+pub struct PersonalRestoreMonitor {
     directory: PathBuf,
     session_id: String,
-    phase: PersonalRestoreProgressPhase,
-    animation_tick: u32,
-    /// Timer tick at which the phase identified by `progress_phase_rank` started.
-    phase_started_tick: u32,
-    progress_phase_rank: u8,
-    /// Last painted percentage. The bar never moves below it.
-    displayed_percent: u8,
-    dpi: u32,
-    preview: bool,
-    background: windows::Win32::Graphics::Gdi::HBRUSH,
-    title_font: windows::Win32::Graphics::Gdi::HFONT,
+    step: RestoreStep,
+    step_since: std::time::Instant,
+    percent: u8,
 }
 
-#[cfg(windows)]
-fn personal_restore_progress_window_style() -> windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE
-{
-    use windows::Win32::UI::WindowsAndMessaging::{WS_POPUP, WS_VISIBLE};
-    // `ShowWindow` may ignore its first command when the launching program supplied STARTUPINFO.
-    // Creating the native Shell window with WS_VISIBLE makes visibility part of the window's own
-    // creation contract instead of inheriting Winlogon's show state.
-    WS_POPUP | WS_VISIBLE
-}
+impl PersonalRestoreMonitor {
+    pub fn open(session_id: &str) -> Result<Self> {
+        validate_personal_restore_session_id(session_id)?;
+        let directory = personal_restore_state_directory()?;
+        let _ = read_personal_restore_shell_gate(&directory, session_id)?;
+        Ok(Self {
+            directory,
+            session_id: session_id.to_owned(),
+            step: RestoreStep::Restoring,
+            step_since: std::time::Instant::now(),
+            percent: 0,
+        })
+    }
 
-#[cfg(windows)]
-impl Drop for PersonalRestoreProgressWindow {
-    fn drop(&mut self) {
-        use windows::Win32::Graphics::Gdi::DeleteObject;
-        unsafe {
-            if !self.background.is_invalid() {
-                let _ = DeleteObject(self.background);
+    /// 读一次状态；桌面已经启动并核对过时返回 None
+    pub fn poll(&mut self) -> Option<RestoreProgress> {
+        let step = match read_restore_step(&self.directory, &self.session_id) {
+            Ok(None) => return None,
+            Ok(Some(step)) => step,
+            Err(error) => {
+                log::warn!("[PERSONAL RESTORE] cannot read the restore state: {error:#}");
+                RestoreStep::Failed
             }
-            if !self.title_font.is_invalid() {
-                let _ = DeleteObject(self.title_font);
-            }
+        };
+        if step != self.step {
+            self.step = step;
+            self.step_since = std::time::Instant::now();
         }
+        self.percent = restore_percent(
+            step,
+            self.step_since.elapsed().as_secs() as u32,
+            self.percent,
+        );
+        Some(RestoreProgress {
+            step,
+            percent: self.percent,
+        })
     }
 }
 
-#[cfg(windows)]
-fn progress_shell_wide(value: &str) -> Vec<u16> {
-    value.encode_utf16().chain(std::iter::once(0)).collect()
+fn read_restore_step(directory: &Path, session_id: &str) -> Result<Option<RestoreStep>> {
+    let read = |name: &str, limit: u64| read_progress_shell_file(&directory.join(name), limit);
+    if let Some(failure) = read(PERSONAL_RESTORE_FAILURE_FILE_NAME, 128)? {
+        if failure != session_id {
+            anyhow::bail!("personal-file restore failure marker belongs to another session");
+        }
+        return Ok(Some(RestoreStep::Failed));
+    }
+    let completed = read(PERSONAL_RESTORE_RECEIPT_FILE_NAME, 128)?;
+    let released = read(PERSONAL_RESTORE_SHELL_RELEASED_FILE_NAME, 128)?;
+    for (name, value) in [("completion", &completed), ("release", &released)] {
+        if value.as_ref().is_some_and(|value| value != session_id) {
+            anyhow::bail!("personal-file restore {name} receipt mismatch");
+        }
+    }
+    let step = if completed.is_none() {
+        RestoreStep::Restoring
+    } else if released.is_none() {
+        RestoreStep::Verifying
+    } else {
+        RestoreStep::StartingDesktop
+    };
+    let Some(verified) = read(PERSONAL_RESTORE_SHELL_VERIFIED_FILE_NAME, 256)? else {
+        return Ok(Some(step));
+    };
+    let pid = verified
+        .strip_prefix(&format!("{session_id}:"))
+        .context("personal-file restore verified receipt mismatch")?;
+    if pid.starts_with('0') || pid.parse::<u32>().is_err() {
+        anyhow::bail!("personal-file restore verified receipt has an invalid process id");
+    }
+    Ok(if step == RestoreStep::StartingDesktop {
+        None
+    } else {
+        Some(step)
+    })
 }
 
-#[cfg(windows)]
 fn read_progress_shell_file(path: &Path, maximum_bytes: u64) -> Result<Option<String>> {
     match std::fs::symlink_metadata(path) {
         Ok(metadata) => {
@@ -2007,97 +1582,6 @@ fn read_progress_shell_file(path: &Path, maximum_bytes: u64) -> Result<Option<St
     }
 }
 
-#[cfg(windows)]
-fn poll_personal_restore_progress_shell(state: &mut PersonalRestoreProgressWindow) -> Result<bool> {
-    if let Some(failure) = read_progress_shell_file(
-        &state.directory.join(PERSONAL_RESTORE_FAILURE_FILE_NAME),
-        128,
-    )? {
-        if failure != state.session_id {
-            anyhow::bail!("personal-file progress Shell failure marker belongs to another session");
-        }
-        state.phase = PersonalRestoreProgressPhase::Failed(
-            "个人文件恢复未完成，请重新启动 Windows 后重试。".to_owned(),
-        );
-        return Ok(false);
-    }
-
-    let completed = read_progress_shell_file(
-        &state.directory.join(PERSONAL_RESTORE_RECEIPT_FILE_NAME),
-        128,
-    )?;
-    let released = read_progress_shell_file(
-        &state
-            .directory
-            .join(PERSONAL_RESTORE_SHELL_RELEASED_FILE_NAME),
-        128,
-    )?;
-    let verified = read_progress_shell_file(
-        &state
-            .directory
-            .join(PERSONAL_RESTORE_SHELL_VERIFIED_FILE_NAME),
-        256,
-    )?;
-    for (name, value) in [("completion", &completed), ("release", &released)] {
-        if let Some(value) = value {
-            if value != &state.session_id {
-                anyhow::bail!("personal-file progress Shell {name} receipt mismatch");
-            }
-        }
-    }
-
-    state.phase = if completed.is_none() {
-        PersonalRestoreProgressPhase::Restoring
-    } else if released.is_none() {
-        PersonalRestoreProgressPhase::Verifying
-    } else {
-        PersonalRestoreProgressPhase::StartingDesktop
-    };
-    let Some(verified) = verified else {
-        return Ok(false);
-    };
-    let Some(pid) = verified.strip_prefix(&format!("{}:", state.session_id)) else {
-        anyhow::bail!("personal-file progress Shell verified receipt mismatch");
-    };
-    if pid.is_empty()
-        || pid.starts_with('0')
-        || !pid.bytes().all(|byte| byte.is_ascii_digit())
-        || pid.parse::<u32>().ok().filter(|pid| *pid != 0).is_none()
-    {
-        anyhow::bail!("personal-file progress Shell verified receipt has an invalid process id");
-    }
-    Ok(completed.is_some() && released.is_some())
-}
-
-#[cfg(windows)]
-unsafe fn draw_progress_shell_text(
-    dc: windows::Win32::Graphics::Gdi::HDC,
-    font: windows::Win32::Graphics::Gdi::HFONT,
-    color: windows::Win32::Foundation::COLORREF,
-    text: &str,
-    mut rect: windows::Win32::Foundation::RECT,
-) {
-    use windows::Win32::Graphics::Gdi::{
-        DrawTextW, SelectObject, SetBkMode, SetTextColor, DT_CENTER, DT_NOPREFIX, DT_SINGLELINE,
-        DT_VCENTER, TRANSPARENT,
-    };
-    let old_font = SelectObject(dc, font);
-    let _ = SetBkMode(dc, TRANSPARENT);
-    let _ = SetTextColor(dc, color);
-    let mut text = progress_shell_wide(text);
-    let _ = DrawTextW(
-        dc,
-        &mut text,
-        &mut rect,
-        DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
-    );
-    let _ = SelectObject(dc, old_font);
-}
-
-/// Timer period of the native progress Shell window.
-#[cfg(windows)]
-const PERSONAL_RESTORE_PROGRESS_TICK_MS: u32 = 250;
-
 /// Time-based, never-decreasing estimate for one personal-file restore phase.
 ///
 /// The privileged worker publishes phase receipts only, never byte counts, so the bar cannot
@@ -2110,623 +1594,29 @@ const PERSONAL_RESTORE_PROGRESS_TICK_MS: u32 = 250;
 fn monotonic_phase_progress(
     minimum: u8,
     maximum: u8,
-    ticks_in_phase: u32,
-    half_life_ticks: u32,
+    elapsed_seconds: u32,
+    half_life_seconds: u32,
 ) -> u8 {
     let span = u64::from(maximum.saturating_sub(minimum));
     if span == 0 {
         return minimum;
     }
-    let elapsed = u64::from(ticks_in_phase);
-    let half_life = u64::from(half_life_ticks.max(1));
+    let elapsed = u64::from(elapsed_seconds);
+    let half_life = u64::from(half_life_seconds.max(1));
     let offset = (span * elapsed / (elapsed + half_life)).min(span - 1);
     minimum.saturating_add(offset as u8)
 }
 
-#[cfg(windows)]
-fn personal_restore_phase_rank(phase: &PersonalRestoreProgressPhase) -> u8 {
-    match phase {
-        PersonalRestoreProgressPhase::Restoring => 0,
-        PersonalRestoreProgressPhase::Verifying => 1,
-        PersonalRestoreProgressPhase::StartingDesktop => 2,
-        PersonalRestoreProgressPhase::Failed(_) => 3,
-    }
-}
-
-#[cfg(windows)]
-fn personal_restore_progress_percent(
-    phase: &PersonalRestoreProgressPhase,
-    ticks_in_phase: u32,
-    previous: u8,
-) -> u8 {
-    let ticks_per_second = 1000 / PERSONAL_RESTORE_PROGRESS_TICK_MS;
-    let estimate = match phase {
-        PersonalRestoreProgressPhase::Failed(_) => return 100,
-        PersonalRestoreProgressPhase::Restoring => {
-            monotonic_phase_progress(14, 70, ticks_in_phase, 60 * ticks_per_second)
-        }
-        PersonalRestoreProgressPhase::Verifying => {
-            monotonic_phase_progress(74, 88, ticks_in_phase, 10 * ticks_per_second)
-        }
-        PersonalRestoreProgressPhase::StartingDesktop => {
-            monotonic_phase_progress(92, 98, ticks_in_phase, 5 * ticks_per_second)
-        }
+/// 恢复没有准确的总量，按这一步已经用的时间估计；不会往回走
+fn restore_percent(step: RestoreStep, elapsed_seconds: u32, previous: u8) -> u8 {
+    let estimate = match step {
+        RestoreStep::Failed => return 100,
+        RestoreStep::Restoring => monotonic_phase_progress(14, 70, elapsed_seconds, 60),
+        RestoreStep::Verifying => monotonic_phase_progress(74, 88, elapsed_seconds, 10),
+        RestoreStep::StartingDesktop => monotonic_phase_progress(92, 98, elapsed_seconds, 5),
     };
-    // A late or repeated receipt may briefly report an earlier phase; the bar keeps its place.
+    // A late or repeated receipt may briefly report an earlier step; the bar keeps its place.
     estimate.max(previous)
-}
-
-/// Advance the displayed percentage by one timer tick, restarting the estimate on phase change.
-#[cfg(windows)]
-fn advance_personal_restore_progress(state: &mut PersonalRestoreProgressWindow) {
-    let rank = personal_restore_phase_rank(&state.phase);
-    if rank != state.progress_phase_rank {
-        state.progress_phase_rank = rank;
-        state.phase_started_tick = state.animation_tick;
-    }
-    state.displayed_percent = personal_restore_progress_percent(
-        &state.phase,
-        state.animation_tick.wrapping_sub(state.phase_started_tick),
-        state.displayed_percent,
-    );
-}
-
-#[cfg(windows)]
-fn personal_restore_displayed_percent(state: &PersonalRestoreProgressWindow) -> u8 {
-    if matches!(state.phase, PersonalRestoreProgressPhase::Failed(_)) {
-        100
-    } else {
-        state.displayed_percent
-    }
-}
-
-#[cfg(windows)]
-fn personal_restore_progress_layout(
-    client: windows::Win32::Foundation::RECT,
-    dpi: u32,
-) -> (
-    windows::Win32::Foundation::RECT,
-    windows::Win32::Foundation::RECT,
-) {
-    use windows::Win32::Foundation::RECT;
-
-    let scaled = |value: i32| {
-        let dpi = i64::from(dpi.max(96));
-        ((i64::from(value) * dpi + 48) / 96).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
-    };
-    let width = (client.right - client.left).max(1);
-    let height = (client.bottom - client.top).max(1);
-    let center = client.top + height / 2;
-    let bar_width = (width * 42 / 100)
-        .clamp(scaled(280), scaled(560))
-        .min(width);
-    let bar_left = client.left + (width - bar_width) / 2;
-    (
-        RECT {
-            left: client.left + scaled(40),
-            top: center - scaled(50),
-            right: client.right - scaled(40),
-            bottom: center - scaled(12),
-        },
-        RECT {
-            left: bar_left,
-            top: center + scaled(14),
-            right: bar_left + bar_width,
-            bottom: center + scaled(24),
-        },
-    )
-}
-
-#[cfg(windows)]
-fn create_personal_restore_progress_font(dpi: u32) -> windows::Win32::Graphics::Gdi::HFONT {
-    use windows::core::PCWSTR;
-    use windows::Win32::Graphics::Gdi::CreateFontW;
-
-    let face = progress_shell_wide("Microsoft YaHei UI");
-    let height = -((24_i64 * i64::from(dpi.max(96)) + 48) / 96) as i32;
-    unsafe {
-        CreateFontW(
-            height,
-            0,
-            0,
-            0,
-            400,
-            0,
-            0,
-            0,
-            1,
-            0,
-            0,
-            5,
-            0,
-            PCWSTR(face.as_ptr()),
-        )
-    }
-}
-
-#[cfg(windows)]
-fn progress_shell_rects_intersect(
-    left: windows::Win32::Foundation::RECT,
-    right: windows::Win32::Foundation::RECT,
-) -> bool {
-    left.left < right.right
-        && left.right > right.left
-        && left.top < right.bottom
-        && left.bottom > right.top
-}
-
-#[cfg(windows)]
-unsafe fn draw_personal_restore_progress_bar(
-    dc: windows::Win32::Graphics::Gdi::HDC,
-    rect: windows::Win32::Foundation::RECT,
-    percent: u8,
-) {
-    use windows::Win32::Graphics::Gdi::{
-        StretchDIBits, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, SRCCOPY,
-    };
-
-    let width = (rect.right - rect.left).max(0);
-    let height = (rect.bottom - rect.top).max(0);
-    if width == 0 || height == 0 {
-        return;
-    }
-    let pixels = crate::progress_raster::render_rounded_progress_bgra(
-        width,
-        height,
-        percent,
-        crate::progress_raster::RoundedProgressPalette::PE_DARK,
-    );
-    let info = BITMAPINFO {
-        bmiHeader: BITMAPINFOHEADER {
-            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: width,
-            biHeight: -height,
-            biPlanes: 1,
-            biBitCount: 32,
-            biCompression: BI_RGB.0,
-            biSizeImage: (width * height * 4) as u32,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    let _ = StretchDIBits(
-        dc,
-        rect.left,
-        rect.top,
-        width,
-        height,
-        0,
-        0,
-        width,
-        height,
-        Some(pixels.as_ptr().cast()),
-        &info,
-        DIB_RGB_COLORS,
-        SRCCOPY,
-    );
-}
-
-#[cfg(windows)]
-unsafe fn paint_personal_restore_progress_surface(
-    state: &PersonalRestoreProgressWindow,
-    dc: windows::Win32::Graphics::Gdi::HDC,
-    client: windows::Win32::Foundation::RECT,
-    paint_rect: windows::Win32::Foundation::RECT,
-    offset_x: i32,
-    offset_y: i32,
-) {
-    use windows::Win32::Foundation::{COLORREF, RECT};
-    use windows::Win32::Graphics::Gdi::FillRect;
-
-    let _ = FillRect(dc, &paint_rect, state.background);
-    let dirty_client = RECT {
-        left: paint_rect.left - offset_x,
-        top: paint_rect.top - offset_y,
-        right: paint_rect.right - offset_x,
-        bottom: paint_rect.bottom - offset_y,
-    };
-    let (title_rect, bar_rect) = personal_restore_progress_layout(client, state.dpi);
-    let title = match &state.phase {
-        PersonalRestoreProgressPhase::Failed(_) => "恢复失败",
-        _ => "正在恢复个人文件",
-    };
-    if progress_shell_rects_intersect(dirty_client, title_rect) {
-        draw_progress_shell_text(
-            dc,
-            state.title_font,
-            COLORREF(0x00ff_ffff),
-            title,
-            RECT {
-                left: title_rect.left + offset_x,
-                top: title_rect.top + offset_y,
-                right: title_rect.right + offset_x,
-                bottom: title_rect.bottom + offset_y,
-            },
-        );
-    }
-    if progress_shell_rects_intersect(dirty_client, bar_rect) {
-        draw_personal_restore_progress_bar(
-            dc,
-            RECT {
-                left: bar_rect.left + offset_x,
-                top: bar_rect.top + offset_y,
-                right: bar_rect.right + offset_x,
-                bottom: bar_rect.bottom + offset_y,
-            },
-            personal_restore_displayed_percent(state),
-        );
-    }
-}
-
-#[cfg(windows)]
-unsafe extern "system" fn personal_restore_progress_window_proc(
-    hwnd: windows::Win32::Foundation::HWND,
-    message: u32,
-    wparam: windows::Win32::Foundation::WPARAM,
-    lparam: windows::Win32::Foundation::LPARAM,
-) -> windows::Win32::Foundation::LRESULT {
-    use windows::Win32::Foundation::{HWND, LRESULT, RECT};
-    use windows::Win32::Graphics::Gdi::{
-        BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject,
-        EndPaint, InvalidateRect, SelectObject, PAINTSTRUCT, SRCCOPY,
-    };
-    use windows::Win32::UI::WindowsAndMessaging::{
-        DefWindowProcW, DestroyWindow, GetClientRect, GetWindowLongPtrW, KillTimer,
-        PostQuitMessage, SetWindowLongPtrW, SetWindowPos, CREATESTRUCTW, GWLP_USERDATA,
-        SWP_NOACTIVATE, SWP_NOZORDER, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND,
-        WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_TIMER,
-    };
-
-    if message == WM_NCCREATE {
-        let create = &*(lparam.0 as *const CREATESTRUCTW);
-        let _ = SetWindowLongPtrW(hwnd, GWLP_USERDATA, create.lpCreateParams as isize);
-    }
-    let state =
-        (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut PersonalRestoreProgressWindow).as_mut();
-    match message {
-        WM_TIMER => {
-            if let Some(state) = state {
-                state.animation_tick = state.animation_tick.wrapping_add(1);
-                let mut client = RECT::default();
-                let _ = GetClientRect(hwnd, &mut client);
-                let (_, bar) = personal_restore_progress_layout(client, state.dpi);
-                if state.preview {
-                    advance_personal_restore_progress(state);
-                    let _ = InvalidateRect(hwnd, Some(&bar), false);
-                    return LRESULT(0);
-                }
-                let failed_before = matches!(state.phase, PersonalRestoreProgressPhase::Failed(_));
-                match poll_personal_restore_progress_shell(state) {
-                    Ok(true) => {
-                        let _ = KillTimer(hwnd, 1);
-                        let _ = DestroyWindow(hwnd);
-                    }
-                    Ok(false) => {
-                        advance_personal_restore_progress(state);
-                        let failed_after =
-                            matches!(state.phase, PersonalRestoreProgressPhase::Failed(_));
-                        let _ = InvalidateRect(
-                            hwnd,
-                            if failed_before == failed_after {
-                                Some(&bar)
-                            } else {
-                                None
-                            },
-                            false,
-                        );
-                    }
-                    Err(error) => {
-                        state.phase = PersonalRestoreProgressPhase::Failed(format!(
-                            "恢复状态验证失败：{error:#}"
-                        ));
-                        let _ = InvalidateRect(hwnd, None, false);
-                    }
-                }
-            }
-            LRESULT(0)
-        }
-        WM_ERASEBKGND => LRESULT(1),
-        WM_PAINT => {
-            if let Some(state) = state {
-                let mut paint = PAINTSTRUCT::default();
-                let dc = BeginPaint(hwnd, &mut paint);
-                let mut client = RECT::default();
-                let _ = GetClientRect(hwnd, &mut client);
-                let width = (paint.rcPaint.right - paint.rcPaint.left).max(0);
-                let height = (paint.rcPaint.bottom - paint.rcPaint.top).max(0);
-                if width > 0 && height > 0 {
-                    // Match the PE progress window: compose the complete dirty rectangle off-screen
-                    // and expose it with one SRCCOPY. Direct FillRect + StretchDIBits can reveal the
-                    // intermediate background frame, which is especially visible on a 250 ms timer.
-                    let memory_dc = CreateCompatibleDC(dc);
-                    let bitmap = CreateCompatibleBitmap(dc, width, height);
-                    if !memory_dc.is_invalid() && !bitmap.is_invalid() {
-                        let old_bitmap = SelectObject(memory_dc, bitmap);
-                        paint_personal_restore_progress_surface(
-                            state,
-                            memory_dc,
-                            client,
-                            RECT {
-                                left: 0,
-                                top: 0,
-                                right: width,
-                                bottom: height,
-                            },
-                            -paint.rcPaint.left,
-                            -paint.rcPaint.top,
-                        );
-                        let _ = BitBlt(
-                            dc,
-                            paint.rcPaint.left,
-                            paint.rcPaint.top,
-                            width,
-                            height,
-                            memory_dc,
-                            0,
-                            0,
-                            SRCCOPY,
-                        );
-                        let _ = SelectObject(memory_dc, old_bitmap);
-                    } else {
-                        // Resource exhaustion must not leave the progress surface unpainted.
-                        paint_personal_restore_progress_surface(
-                            state,
-                            dc,
-                            client,
-                            paint.rcPaint,
-                            0,
-                            0,
-                        );
-                    }
-                    if !bitmap.is_invalid() {
-                        let _ = DeleteObject(bitmap);
-                    }
-                    if !memory_dc.is_invalid() {
-                        let _ = DeleteDC(memory_dc);
-                    }
-                }
-                let _ = EndPaint(hwnd, &paint);
-                LRESULT(0)
-            } else {
-                DefWindowProcW(hwnd, message, wparam, lparam)
-            }
-        }
-        WM_CLOSE => {
-            if state.is_some_and(|state| state.preview) {
-                let _ = DestroyWindow(hwnd);
-            }
-            LRESULT(0)
-        }
-        WM_DPICHANGED => {
-            if let Some(state) = state {
-                let suggested = &*(lparam.0 as *const RECT);
-                let _ = SetWindowPos(
-                    hwnd,
-                    HWND::default(),
-                    suggested.left,
-                    suggested.top,
-                    suggested.right - suggested.left,
-                    suggested.bottom - suggested.top,
-                    SWP_NOACTIVATE | SWP_NOZORDER,
-                );
-                let dpi = crate::windows_compat::dpi_for_window(hwnd).max(96);
-                let font = create_personal_restore_progress_font(dpi);
-                if !font.is_invalid() {
-                    use windows::Win32::Graphics::Gdi::DeleteObject;
-                    let old_font = std::mem::replace(&mut state.title_font, font);
-                    if !old_font.is_invalid() {
-                        let _ = DeleteObject(old_font);
-                    }
-                    state.dpi = dpi;
-                }
-                let _ = InvalidateRect(hwnd, None, false);
-            }
-            LRESULT(0)
-        }
-        WM_DESTROY => {
-            let _ = KillTimer(hwnd, 1);
-            PostQuitMessage(0);
-            LRESULT(0)
-        }
-        WM_NCDESTROY => {
-            let _ = SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
-            DefWindowProcW(hwnd, message, wparam, lparam)
-        }
-        _ => DefWindowProcW(hwnd, message, wparam, lparam),
-    }
-}
-
-#[cfg(windows)]
-fn show_personal_restore_progress_fallback(error: &anyhow::Error) {
-    use windows::core::PCWSTR;
-    use windows::Win32::UI::WindowsAndMessaging::{
-        MessageBoxW, MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MB_TOPMOST,
-    };
-    let message = progress_shell_wide(&format!(
-        "LetRecovery 无法创建个人文件恢复进度窗口。\r\n\r\n{error:#}\r\n\r\n请重新启动 Windows 后重试。"
-    ));
-    let title = progress_shell_wide("LetRecovery 个人文件恢复");
-    unsafe {
-        let _ = MessageBoxW(
-            None,
-            PCWSTR(message.as_ptr()),
-            PCWSTR(title.as_ptr()),
-            MB_OK | MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND,
-        );
-    }
-}
-
-#[cfg(windows)]
-fn run_personal_restore_progress_window(
-    directory: PathBuf,
-    session_id: String,
-    preview: bool,
-) -> Result<()> {
-    use std::mem::size_of;
-    use windows::core::{w, PCWSTR};
-    use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND};
-    use windows::Win32::Graphics::Gdi::CreateSolidBrush;
-    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-    use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DispatchMessageW, GetMessageW, GetSystemMetrics, LoadCursorW,
-        RegisterClassExW, SetForegroundWindow, SetTimer, ShowWindow, TranslateMessage, CS_HREDRAW,
-        CS_VREDRAW, HMENU, IDC_ARROW, MSG, SM_CXSCREEN, SM_CYSCREEN, SW_SHOW, WNDCLASSEXW,
-        WS_EX_APPWINDOW, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
-    };
-
-    // This helper is a fresh process in production and preview routes. Establish per-monitor-v2
-    // awareness before creating any HWND; Windows 7 uses the shared system-DPI-aware fallback.
-    let _ = crate::windows_compat::enable_best_process_dpi_awareness();
-    let initial_dpi = crate::windows_compat::dpi_for_system().max(96);
-    let instance = unsafe { GetModuleHandleW(None) }.context("GetModuleHandleW(progress Shell)")?;
-    let class_name = w!("LetRecovery.PersonalRestoreProgressShell");
-    let class = WNDCLASSEXW {
-        cbSize: size_of::<WNDCLASSEXW>() as u32,
-        style: CS_HREDRAW | CS_VREDRAW,
-        lpfnWndProc: Some(personal_restore_progress_window_proc),
-        hInstance: HINSTANCE(instance.0),
-        hCursor: unsafe { LoadCursorW(None, IDC_ARROW) }.context("LoadCursorW(progress Shell)")?,
-        lpszClassName: class_name,
-        ..Default::default()
-    };
-    if unsafe { RegisterClassExW(&class) } == 0 {
-        return Err(windows::core::Error::from_win32()).context("RegisterClassExW(progress Shell)");
-    }
-    let mut state = Box::new(PersonalRestoreProgressWindow {
-        directory,
-        session_id,
-        phase: PersonalRestoreProgressPhase::Restoring,
-        animation_tick: 0,
-        phase_started_tick: 0,
-        progress_phase_rank: 0,
-        displayed_percent: personal_restore_progress_percent(
-            &PersonalRestoreProgressPhase::Restoring,
-            0,
-            0,
-        ),
-        dpi: initial_dpi,
-        preview,
-        background: unsafe { CreateSolidBrush(COLORREF(0x002b_2b2b)) },
-        title_font: create_personal_restore_progress_font(initial_dpi),
-    });
-    if state.background.is_invalid() || state.title_font.is_invalid() {
-        anyhow::bail!("create progress Shell GDI resources");
-    }
-    let title = progress_shell_wide("LetRecovery 恢复预览");
-    let screen_width = unsafe { GetSystemMetrics(SM_CXSCREEN) }.max(1);
-    let screen_height = unsafe { GetSystemMetrics(SM_CYSCREEN) }.max(1);
-    let (ex_style, style, x, y, width, height) = if preview {
-        let scale = |value: i32| {
-            ((i64::from(value) * i64::from(initial_dpi) + 48) / 96).clamp(1, i64::from(i32::MAX))
-                as i32
-        };
-        let width = scale(900).min(screen_width);
-        let height = scale(560).min(screen_height);
-        (
-            WS_EX_APPWINDOW,
-            WS_OVERLAPPEDWINDOW | WS_VISIBLE,
-            (screen_width - width) / 2,
-            (screen_height - height) / 2,
-            width,
-            height,
-        )
-    } else {
-        (
-            WS_EX_TOPMOST | WS_EX_APPWINDOW,
-            personal_restore_progress_window_style(),
-            0,
-            0,
-            screen_width,
-            screen_height,
-        )
-    };
-    let hwnd = unsafe {
-        CreateWindowExW(
-            ex_style,
-            class_name,
-            PCWSTR(title.as_ptr()),
-            style,
-            x,
-            y,
-            width,
-            height,
-            HWND::default(),
-            HMENU::default(),
-            HINSTANCE(instance.0),
-            Some((&mut *state as *mut PersonalRestoreProgressWindow).cast()),
-        )
-    }
-    .context("CreateWindowExW(progress Shell)")?;
-    if unsafe { SetTimer(hwnd, 1, PERSONAL_RESTORE_PROGRESS_TICK_MS, None) } == 0 {
-        // The production window itself is already visible. Keep a permanent failure page rather
-        // than destroying the only Shell UI and falling back to a black desktop.
-        state.phase = PersonalRestoreProgressPhase::Failed(format!(
-            "progress timer failed: {}",
-            std::io::Error::last_os_error()
-        ));
-        unsafe {
-            let _ = windows::Win32::Graphics::Gdi::InvalidateRect(hwnd, None, false);
-        }
-    }
-    unsafe {
-        // The window is already WS_VISIBLE. Call twice as an additional defence because the first
-        // command may be replaced by Winlogon's STARTUPINFO show state.
-        let _ = ShowWindow(hwnd, SW_SHOW);
-        let _ = ShowWindow(hwnd, SW_SHOW);
-        let _ = SetForegroundWindow(hwnd);
-    }
-    let mut message = MSG::default();
-    loop {
-        let status = unsafe { GetMessageW(&mut message, None, 0, 0) };
-        if status.0 == -1 {
-            return Err(windows::core::Error::from_win32()).context("GetMessageW(progress Shell)");
-        }
-        if status.0 == 0 {
-            break;
-        }
-        unsafe {
-            let _ = TranslateMessage(&message);
-            DispatchMessageW(&message);
-        }
-    }
-    Ok(())
-}
-
-/// Run the ordinary-user native progress Shell while the exact SID-bound highest-interactive task
-/// restores personal files. This window only reads authenticated state; all writes, Shell release,
-/// Explorer startup and verification remain owned by the privileged worker.
-#[cfg(windows)]
-pub fn run_personal_restore_progress_shell(session_id: &str) -> Result<()> {
-    let result = (|| {
-        validate_personal_restore_session_id(session_id)?;
-        let directory = personal_restore_state_directory()?;
-        let _ = read_personal_restore_shell_gate(&directory, session_id)?;
-        run_personal_restore_progress_window(directory, session_id.to_owned(), false)
-    })();
-    if let Err(error) = &result {
-        show_personal_restore_progress_fallback(error);
-    }
-    result
-}
-
-/// Side-effect-free, closable desktop preview of the exact first-logon progress renderer.
-#[cfg(windows)]
-pub fn run_personal_restore_progress_preview() -> Result<()> {
-    let result = run_personal_restore_progress_window(PathBuf::new(), String::new(), true);
-    if let Err(error) = &result {
-        show_personal_restore_progress_fallback(error);
-    }
-    result
-}
-
-#[cfg(not(windows))]
-pub fn run_personal_restore_progress_shell(_session_id: &str) -> Result<()> {
-    anyhow::bail!("the personal-file native progress Shell is available only on Windows")
-}
-
-#[cfg(not(windows))]
-pub fn run_personal_restore_progress_preview() -> Result<()> {
-    anyhow::bail!("the personal-file native progress preview is available only on Windows")
 }
 
 /// Start Explorer from the already-running highest-available interactive restore task and prove
@@ -3193,6 +2083,11 @@ fn acquire_personal_restore_lease(directory: &Path) -> Result<std::fs::File> {
         .with_context(|| format!("acquire personal-file restore lease {}", path.display()))
 }
 
+/// 记一行首次登录的日志；写不进去不影响流程
+pub(crate) fn note(line: &str) {
+    let _ = append_first_logon_line(line);
+}
+
 fn append_first_logon_line(line: &str) -> Result<()> {
     use std::io::Write as _;
 
@@ -3410,7 +2305,8 @@ fn personal_restore_cleanup_raw_arguments(launcher: &Path) -> Result<String> {
     Ok(format!(r#"/d /s /c ""{text}" cleanup""#))
 }
 
-fn spawn_personal_restore_cleanup() -> Result<()> {
+/// 启动清理脚本：等本程序退出后删掉暂存目录、计划任务和脚本自己。安装日志留着，不在清理范围里
+pub(crate) fn spawn_cleanup() -> Result<()> {
     let directory = personal_restore_state_directory()?;
     let launcher = directory
         .parent()
@@ -3435,6 +2331,8 @@ fn spawn_personal_restore_cleanup() -> Result<()> {
         // documented Rust boundary for `/c`; `/s` then removes only this command string's first
         // and last quote, leaving the quoted fixed launcher path and numeric PID intact.
         .raw_arg(raw_arguments)
+        // 它要等本程序退出，可能要几秒：不能在桌面上留一个黑窗口
+        .creation_flags(windows::Win32::System::Threading::CREATE_NO_WINDOW.0)
         .spawn()
         .context("start fixed first-logon cleanup launcher")?;
     Ok(())
@@ -3477,7 +2375,7 @@ pub fn restore_personal_files_after_shell(
                 "Personal files restore: completed cleanup-only receipt={session_id}"
             ));
         }
-        spawn_personal_restore_cleanup()?;
+        spawn_cleanup()?;
         if automation_shutdown_on_terminal {
             crate::windows_shutdown::schedule_graceful_shutdown(
                 300,
@@ -3752,34 +2650,16 @@ mod tests {
 
     #[test]
     fn finalizer_and_launcher_preserve_failures_and_cleanup_only_after_success() {
-        assert!(SCRIPT.contains("Start-Process"));
-        assert!(SCRIPT.contains("-WindowStyle Hidden -PassThru"));
-        assert!(SCRIPT.contains("-SuppressCurrentSecurityUpdate"));
-        assert!(SCRIPT.contains("WaitForExit(180000)"));
-        assert!(SCRIPT.contains("timeout=180000ms"));
-        assert!(SCRIPT.contains("if ($process.ExitCode -ne 0)"));
-        assert!(SCRIPT.contains("remove-curated-appx.ps1"));
-        assert!(SCRIPT.contains("remove-sec-health-ui.ps1"));
-        assert!(SCRIPT.contains("WlanSetProfile"));
-        assert!(SCRIPT.contains("WlanGetProfile"));
-        assert!(SCRIPT.contains("-ReferencedAssemblies @('System.dll','System.Xml.dll')"));
-        assert!(SCRIPT.contains("reason="));
-        assert!(!SCRIPT.contains("netsh.exe"));
-        assert!(SCRIPT.contains("} finally {"));
-        assert!(!SCRIPT.contains("Remove-Item -LiteralPath $directory"));
-        assert!(SCRIPT.contains("deferred until the PowerShell process exits"));
-        assert!(!SCRIPT.contains("preinstalled application verification failed"));
         assert!(LAUNCHER.contains("First-logon launcher: started"));
         assert!(LAUNCHER.contains("First-logon launcher: script missing"));
-        assert!(
-            LAUNCHER.contains("%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe")
-        );
+        assert!(LAUNCHER.contains("start \"\" /wait \"%lr_helper%\" --internal-first-logon"));
+        assert!(!LAUNCHER.to_ascii_lowercase().contains("powershell"));
         assert!(LAUNCHER.contains("rd /s /q \"%SystemDrive%\\LetRecovery_Scripts\""));
         assert!(LAUNCHER.contains("LETRECOVERY_FIRST_LOGON_CLEANUP_FAILURE"));
         assert!(LAUNCHER.contains("preserved after failure"));
         assert!(LAUNCHER.contains("if not \"!lr_ec!\"==\"0\""));
         assert!(LAUNCHER.contains("exit /b !lr_ec!"));
-        assert!(LAUNCHER.contains("-PersonalRestoreAtShell"));
+        assert!(LAUNCHER.contains("--internal-first-logon-at-shell"));
         assert!(LAUNCHER.contains("if /i \"%~1\"==\"restore\" goto :cleanup_after_restore"));
         assert!(LAUNCHER.contains(PERSONAL_RESTORE_PENDING_FILE_NAME));
         assert!(!LAUNCHER.contains("if /i \"%~1\"==\"gate\""));
@@ -3805,14 +2685,6 @@ mod tests {
         assert!(!LAUNCHER.contains("[####] Step 4/4"));
         assert!(!LAUNCHER.contains(r"C:\Windows"));
         assert!(!LAUNCHER.contains(r"C:\LetRecovery"));
-        assert!(!SCRIPT.contains("ShowPersonalRestoreConsole"));
-        assert!(!SCRIPT.contains("PersonalRestoreGateSessionId"));
-        assert!(!SCRIPT.contains("GetConsoleWindow"));
-        assert!(!SCRIPT.contains("IsWindowVisible"));
-        assert!(SCRIPT.contains(PERSONAL_RESTORE_SHELL_VERIFIED_FILE_NAME));
-        assert!(SCRIPT.contains("verified current-session Explorer shell pid={0}"));
-        assert!(!SCRIPT.contains("Start-Process -FilePath $explorerPath"));
-        assert!(!SCRIPT.contains(r"C:\Windows"));
         assert!(LAUNCHER.contains(BUILTIN_TRANSITION_MARKER_FILE_NAME));
         assert!(LAUNCHER.contains("staging preserved for the final account logon"));
         assert!(LAUNCHER.contains("pre-Explorer gate retained"));
@@ -3822,6 +2694,10 @@ mod tests {
         assert!(LAUNCHER.contains("staging retained until the verified Explorer Shell takes over"));
         assert!(!LAUNCHER.contains("--internal-start-personal-restore-explorer"));
         assert!(LAUNCHER.contains("goto :cleanup_after_restore"));
+        // 进入桌面后的收尾没做完之前，启动脚本和清理任务都不能删暂存目录
+        let pending = crate::desktop_stage::PENDING_FILE_NAME;
+        assert_eq!(LAUNCHER.matches(pending).count(), 2);
+        assert!(LAUNCHER.contains(crate::desktop_stage::ARGUMENT));
         assert!(!LAUNCHER.contains("cleanup worker started"));
         assert!(!LAUNCHER.contains("retry limit reached attempts="));
         let command = render_command(1).unwrap();
@@ -3834,26 +2710,43 @@ mod tests {
 
     #[test]
     fn personal_restore_progress_estimate_never_moves_backwards() {
-        let phases = [(14_u8, 70_u8, 240_u32), (74, 88, 40), (92, 98, 20)];
-        for (minimum, maximum, half_life) in phases {
-            let mut previous = minimum;
-            for tick in 0..20_000_u32 {
-                let value = monotonic_phase_progress(minimum, maximum, tick, half_life);
-                assert!(value >= previous, "tick {tick}");
-                assert!(value >= minimum, "tick {tick}");
-                assert!(value < maximum, "tick {tick}");
-                previous = value;
-            }
+        let mut percent = 0;
+        for (step, seconds) in [
+            (RestoreStep::Restoring, 0),
+            (RestoreStep::Restoring, 600),
+            (RestoreStep::Verifying, 0),
+            (RestoreStep::Restoring, 5),
+            (RestoreStep::StartingDesktop, 60),
+        ] {
+            let next = restore_percent(step, seconds, percent);
+            assert!(next >= percent && next < 100, "{step:?} {seconds}");
+            percent = next;
         }
-        assert_eq!(monotonic_phase_progress(14, 70, 0, 240), 14);
-        assert_eq!(monotonic_phase_progress(14, 70, 240, 240), 42);
-        assert_eq!(monotonic_phase_progress(92, 98, u32::MAX, 20), 97);
-        assert_eq!(monotonic_phase_progress(50, 50, 10, 20), 50);
-        // Every later phase starts above the highest value the previous phase can reach.
-        let restoring_ceiling = monotonic_phase_progress(14, 70, u32::MAX, 240);
-        let verifying_ceiling = monotonic_phase_progress(74, 88, u32::MAX, 40);
-        assert!(monotonic_phase_progress(74, 88, 0, 40) > restoring_ceiling);
-        assert!(monotonic_phase_progress(92, 98, 0, 20) > verifying_ceiling);
+        assert_eq!(restore_percent(RestoreStep::Failed, 0, percent), 100);
+    }
+
+    #[test]
+    fn restore_steps_follow_the_state_files() {
+        let directory = temporary_directory("restore steps");
+        let session = "0123456789abcdef0123456789abcdef";
+        let step = || read_restore_step(&directory, session);
+        assert_eq!(step().unwrap(), Some(RestoreStep::Restoring));
+        std::fs::write(directory.join(PERSONAL_RESTORE_RECEIPT_FILE_NAME), session).unwrap();
+        assert_eq!(step().unwrap(), Some(RestoreStep::Verifying));
+        std::fs::write(
+            directory.join(PERSONAL_RESTORE_SHELL_RELEASED_FILE_NAME),
+            session,
+        )
+        .unwrap();
+        assert_eq!(step().unwrap(), Some(RestoreStep::StartingDesktop));
+        let verified = directory.join(PERSONAL_RESTORE_SHELL_VERIFIED_FILE_NAME);
+        std::fs::write(&verified, format!("{session}:4321")).unwrap();
+        assert_eq!(step().unwrap(), None);
+        std::fs::write(&verified, format!("{session}:0")).unwrap();
+        assert!(step().is_err());
+        std::fs::write(directory.join(PERSONAL_RESTORE_FAILURE_FILE_NAME), session).unwrap();
+        assert_eq!(step().unwrap(), Some(RestoreStep::Failed));
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
@@ -3970,12 +2863,7 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn native_progress_shell_gate_and_run_once_commands_use_real_windows_quotes() {
-        use windows::Win32::UI::WindowsAndMessaging::{WS_POPUP, WS_VISIBLE};
-
-        let style = personal_restore_progress_window_style();
-        assert_ne!(style.0 & WS_VISIBLE.0, 0);
-        assert_ne!(style.0 & WS_POPUP.0, 0);
+    fn shell_gate_and_run_once_commands_use_real_windows_quotes() {
         let root = temporary_directory("personal-restore-shell-command");
         let directory = root.join("LetRecovery_Scripts");
         std::fs::create_dir_all(&directory).unwrap();
@@ -4073,6 +2961,9 @@ mod tests {
         assert!(
             personal_restore_cleanup_raw_arguments(Path::new("C:\\bad\nlauncher.cmd")).is_err()
         );
+        // 日志留给用户排查问题，清理脚本不能碰
+        assert!(!LAUNCHER.contains("LetRecovery\\Logs\" >nul"));
+        assert!(!LAUNCHER.contains("rd /s /q \"%ProgramData%"));
     }
 
     #[cfg(windows)]
@@ -4134,6 +3025,8 @@ mod tests {
             filename: "7z.exe".into(),
             silent_command: "\"{installer}\" /S".into(),
             requires_admin: true,
+            auto_install: None,
+            sha256: None,
         };
         let second_package = crate::software_install::SelectedSoftwarePackage {
             id: "bandizip".into(),
@@ -4142,11 +3035,13 @@ mod tests {
             filename: "bandizip.exe".into(),
             silent_command: "\"{installer}\" /S".into(),
             requires_admin: true,
+            auto_install: None,
+            sha256: None,
         };
         let session_id = "0123456789abcdef0123456789abcdef";
         let temporary_oobe_account =
             crate::unattend_account::temporary_oobe_account_name(session_id).unwrap();
-        let rendered = rendered_script(
+        let rendered = rendered_config(
             &[package, second_package],
             true,
             Some(session_id),
@@ -4154,88 +3049,29 @@ mod tests {
             Some("RecoveryAdmin"),
         )
         .unwrap();
-        assert!(!rendered.contains("__LETRECOVERY_SOFTWARE_PLAN_BASE64__"));
-        assert!(!rendered.contains("__LETRECOVERY_AUTOMATION_SHUTDOWN_ON_TERMINAL__"));
-        assert!(!rendered.contains("__LETRECOVERY_PERSONAL_RESTORE_SESSION_ID__"));
-        assert!(!rendered.contains("__LETRECOVERY_TEMPORARY_OOBE_ACCOUNT_HEX__"));
-        assert!(!rendered.contains("__LETRECOVERY_BUILTIN_ADMINISTRATOR_NAME_HEX__"));
-        assert!(rendered.contains("$automationShutdownOnTerminal = $true"));
-        assert!(rendered.contains(&format!("$personalRestoreSessionId = '{session_id}'")));
-        assert!(rendered.contains("--internal-activate-personal-restore-shell-gate"));
-        assert!(rendered.contains("--internal-begin-personal-restore-second-logon"));
-        assert!(rendered.contains("--internal-restore-personal-files-before-shell"));
-        assert!(rendered.contains("--internal-rearm-personal-restore-before-shell"));
-        assert!(rendered.contains("--internal-restore-personal-files-at-shell"));
-        assert!(!rendered.contains("--internal-register-personal-files-at-shell"));
-        assert!(!rendered.contains("--internal-restore-personal-files-after-shell"));
-        assert!(rendered.contains("--internal-delete-temporary-oobe-account"));
-        assert!(rendered.contains("--internal-cleanup-disabled-defaultuser0"));
-        assert!(rendered.contains("Windows default OOBE account cleanup: warning"));
-        assert!(rendered.contains("--internal-begin-builtin-administrator-transition"));
-        assert!(rendered
-            .contains("--internal-begin-builtin-administrator-transition-with-personal-restore"));
-        assert!(rendered.contains("--internal-finish-builtin-administrator-transition"));
-        assert!(rendered.contains("--internal-retire-builtin-administrator-transition"));
-        assert!(rendered.contains(
-            "if (-not $PersonalRestoreAtShell -and -not [string]::IsNullOrWhiteSpace($builtinAdministratorNameHex))"
-        ));
-        assert!(rendered.contains("Temporary OOBE account cleanup: completed"));
-        assert!(rendered.contains(
-            "First-logon transition: requesting pre-desktop restart force_apps_closed=true"
-        ));
-        assert!(rendered.contains("starting before Explorer"));
-        assert!(rendered.contains("original Shell released"));
-        assert!(rendered.contains("Start-Process -FilePath $personalRestoreHelper"));
-        assert!(rendered.contains("-Wait -PassThru"));
-        assert!(rendered.contains("-RedirectStandardOutput $restoreStdout"));
-        assert!(rendered.contains("personal-file restore helper failed with exit code"));
-        assert!(
-            rendered
-                .find("Personal files restore: starting before Explorer")
+        let config =
+            crate::first_logon_runner::FirstLogonConfig::from_bytes(rendered.as_bytes()).unwrap();
+        assert!(config.automation_shutdown_on_terminal);
+        assert_eq!(config.personal_restore_session_id, session_id);
+        assert_eq!(
+            config.temporary_oobe_account_hex,
+            crate::windows_accounts::encode_account_name_utf16_hex(&temporary_oobe_account)
                 .unwrap()
-                < rendered
-                    .find("Windows Security UI cleanup retry: starting")
-                    .unwrap(),
-            "personal files must be restored before optional online maintenance"
         );
-        assert!(
-            rendered
-                .find("Personal files restore: starting before Explorer")
-                .unwrap()
-                < rendered.find("Preinstalled software: starting").unwrap(),
-            "personal files must be restored before optional software installation"
+        assert_eq!(
+            config.builtin_administrator_name_hex,
+            crate::windows_accounts::encode_account_name_utf16_hex("RecoveryAdmin").unwrap()
         );
-        assert!(!rendered.contains("preinstalled-software-plan.json"));
-        assert!(rendered.contains("Preinstalled software: starting expected="));
-        assert!(
-            rendered.contains("$systemVolumeRoot = [System.IO.Path]::GetPathRoot($env:SystemRoot)")
-        );
-        assert!(rendered.contains(
-            "$directory = [System.IO.Path]::Combine($systemVolumeRoot, 'LetRecovery_Scripts')"
-        ));
-        assert!(!rendered.contains("Combine($env:SystemDrive, 'LetRecovery_Scripts')"));
-        assert!(rendered.contains(
-            "$entries = @((ConvertFrom-Json -InputObject $softwarePlanJson) | ForEach-Object { $_ })"
-        ));
-        assert!(rendered.contains("for ($attempt = 1; $attempt -le 3"));
-        assert!(rendered
-            .contains("if ($argument -eq '__LETRECOVERY_FIRST_LOGON_INSTALLER__') { $installer }"));
-        assert!(rendered.contains("Preinstalled software: retry id="));
-        assert!(rendered.contains("remaining first-logon work continues"));
-        assert!(!rendered.contains("selected preinstalled software failed"));
-        assert!(rendered.contains("WaitForExit(1800000)"));
-        assert!(rendered.contains("InitiateSystemShutdownEx"));
-        assert!(rendered.contains("REASON_APPLICATION_INSTALLATION_PLANNED"));
-        assert!(rendered.contains("timeout=300s force_apps_closed=false reboot=false"));
-        assert!(rendered.contains(
-            "$automationShutdownOnTerminal -and ([string]::IsNullOrWhiteSpace($personalRestoreSessionId) -or $PersonalRestoreAtShell -or [System.IO.File]::Exists($personalRestoreShellReleased))"
-        ));
+        let entries = config.software_plan.as_array().unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[1]["filename"], "bandizip.exe");
+        assert!(!rendered.contains("$automationShutdownOnTerminal"));
     }
 
     #[test]
     fn builtin_administrator_transition_requires_both_account_identities() {
-        assert!(rendered_script(&[], false, None, Some("LrOOBE-0123456789ab"), None).is_err());
-        assert!(rendered_script(&[], false, None, None, Some("RecoveryAdmin")).is_err());
+        assert!(rendered_config(&[], false, None, Some("LrOOBE-0123456789ab"), None).is_err());
+        assert!(rendered_config(&[], false, None, None, Some("RecoveryAdmin")).is_err());
     }
 
     #[test]

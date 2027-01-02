@@ -1,3 +1,4 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! Documented NetAPI boundary for local-account inventory and updates.
 //!
 //! Account enumeration uses `NetUserEnum` level 1. RID-directed rename inventory uses level 20,
@@ -13,6 +14,10 @@ use zeroize::Zeroizing;
 
 const BUILTIN_TRANSITION_LSA_SECRET_NAME: &str = "L$LetRecoveryBuiltinAdministratorPassword";
 const MAX_BUILTIN_TRANSITION_PASSWORD_UTF16: usize = 127;
+/// The LSA secret carries this prefix so an empty Administrator password is still stored as a
+/// non-empty secret: an empty LSA value is indistinguishable from "no secret".
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) const BUILTIN_TRANSITION_SECRET_PREFIX: &str = "LRPW1:";
 const DEFAULT_OOBE_ACCOUNT_NAME: &str = "defaultuser0";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -158,9 +163,9 @@ fn validate_default_oobe_cleanup_identity(
 }
 
 fn validate_builtin_transition_password(password: &str) -> Result<(), AccountUpdateError> {
+    // Empty is valid: the built-in Administrator may be set up without a password.
     let length = password.encode_utf16().count();
-    if length == 0
-        || length > MAX_BUILTIN_TRANSITION_PASSWORD_UTF16
+    if length > MAX_BUILTIN_TRANSITION_PASSWORD_UTF16
         || password
             .chars()
             .any(|character| matches!(character, '\0' | '\r' | '\n'))
@@ -292,7 +297,13 @@ mod platform {
                 .chain(Some(0))
                 .collect::<Vec<_>>(),
         );
-        let mut secret = Zeroizing::new(password.encode_utf16().chain(Some(0)).collect::<Vec<_>>());
+        let mut secret = Zeroizing::new(
+            super::BUILTIN_TRANSITION_SECRET_PREFIX
+                .encode_utf16()
+                .chain(password.encode_utf16())
+                .chain(Some(0))
+                .collect::<Vec<_>>(),
+        );
         let key = lsa_unicode_string(&mut key)?;
         let secret = lsa_unicode_string(&mut secret)?;
         let status = unsafe { LsaStorePrivateData(handle.0, &key, Some(&secret)) };
@@ -337,11 +348,19 @@ mod platform {
             ));
         }
         let units = usize::from(returned.Length) / mem::size_of::<u16>();
-        let password = Zeroizing::new(
+        let stored = Zeroizing::new(
             String::from_utf16(unsafe { slice::from_raw_parts(returned.Buffer.0, units) })
                 .map_err(|_| {
                     AccountUpdateError::Secret("LSA secret is not valid UTF-16".to_owned())
                 })?,
+        );
+        let password = Zeroizing::new(
+            stored
+                .strip_prefix(super::BUILTIN_TRANSITION_SECRET_PREFIX)
+                .ok_or_else(|| {
+                    AccountUpdateError::Secret("LSA secret has an unknown format".to_owned())
+                })?
+                .to_owned(),
         );
         validate_builtin_transition_password(password.as_str())?;
         Ok(Some(password))
@@ -1034,7 +1053,7 @@ mod tests {
     #[test]
     fn transition_secret_accepts_the_unattend_password_contract_only() {
         assert!(validate_builtin_transition_password("Secret!").is_ok());
-        assert!(validate_builtin_transition_password("").is_err());
+        assert!(validate_builtin_transition_password("").is_ok());
         assert!(validate_builtin_transition_password("bad\nsecret").is_err());
         assert!(validate_builtin_transition_password(&"x".repeat(127)).is_ok());
         assert!(validate_builtin_transition_password(&"x".repeat(128)).is_err());

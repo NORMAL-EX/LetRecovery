@@ -1,3 +1,4 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! 目标分区容量规划：镜像展开后能不能装进目标分区；装不下时，能不能用 WOF 紧凑文件
 //! （“压缩释放”，与 Windows 的 CompactOS 相同的机制）装下。
 //!
@@ -79,6 +80,50 @@ pub fn plan(
     }
 }
 
+/// 一个镜像展开要多少地方
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Demand {
+    pub expanded_bytes: u64,
+    pub image_file_bytes: u64,
+    /// ESD（固实压缩）
+    pub solid_image: bool,
+    pub compact_supported: bool,
+}
+
+impl Demand {
+    /// `total_bytes`、`hard_link_bytes` 来自镜像元数据
+    pub fn new(
+        image_path: &str,
+        total_bytes: u64,
+        hard_link_bytes: u64,
+        build: Option<u32>,
+    ) -> Demand {
+        Demand {
+            expanded_bytes: total_bytes.saturating_sub(hard_link_bytes),
+            image_file_bytes: std::fs::metadata(image_path).map_or(0, |file| file.len()),
+            solid_image: image_path.to_ascii_lowercase().ends_with(".esd"),
+            compact_supported: build.is_some_and(|build| build >= MIN_COMPACT_BUILD),
+        }
+    }
+    /// 装进 `partition_bytes` 这么大的分区
+    pub fn plan(&self, partition_bytes: u64) -> ApplyPlan {
+        plan(
+            self.expanded_bytes,
+            self.image_file_bytes,
+            self.solid_image,
+            partition_bytes,
+            self.compact_supported,
+        )
+    }
+    pub fn fits(&self, partition_bytes: u64) -> bool {
+        !matches!(self.plan(partition_bytes), ApplyPlan::TooSmall { .. })
+    }
+    /// 不压缩也放得下。只算镜像本身，不算新系统以后还要的余量：不确定的时候不拦
+    pub fn fits_uncompressed(&self, partition_bytes: u64) -> bool {
+        partition_bytes == 0 || self.expanded_bytes <= usable_capacity(partition_bytes)
+    }
+}
+
 pub fn gib(bytes: u64) -> String {
     format!("{:.1}", bytes as f64 / 1024.0 / 1024.0 / 1024.0)
 }
@@ -113,5 +158,22 @@ mod tests {
             ApplyPlan::TooSmall { .. }
         ));
         assert_eq!(plan(0, 0, false, 100 * GIB, true), ApplyPlan::Unknown);
+    }
+
+    #[test]
+    fn a_demand_answers_for_any_partition_size() {
+        let demand = Demand::new("missing.wim", 25 * GIB, 5 * GIB, Some(26100));
+        assert_eq!(
+            (demand.expanded_bytes, demand.compact_supported),
+            (20 * GIB, true)
+        );
+        assert!(demand.fits(100 * GIB) && !demand.fits(3 * GIB));
+        // 不知道展开多大时不拦
+        assert!(Demand::default().fits(3 * GIB));
+        assert!(Demand::default().fits_uncompressed(3 * GIB));
+        // 压缩才放得下的分区，不压缩就放不下；刚好放得下时不拦
+        assert!(demand.fits(18 * GIB) && !demand.fits_uncompressed(18 * GIB));
+        assert!(demand.fits_uncompressed(21 * GIB) && demand.fits_uncompressed(0));
+        assert!(!Demand::new("a.wim", GIB, 0, Some(7601)).compact_supported);
     }
 }

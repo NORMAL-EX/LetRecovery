@@ -1,0 +1,29 @@
+[workspace]
+resolver = "2"
+members = ["crates/fluent"]
+
+# 直接 `cargo build` / `cargo run`（dev）也要流畅：CPU 光栅（tiny-skia）与排版（rustybuzz）不优化时慢几十倍，界面会卡到无法使用、
+# 首帧要画好几秒（打开时先白一下）。依赖一律 opt-level 3、关调试断言与溢出检查；本 crate opt-level 2（保留调试信息与溢出检查）。
+[profile.dev]
+opt-level = 2
+
+[profile.dev.package."*"]
+opt-level = 3
+debug-assertions = false
+overflow-checks = false
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+debug = false
+
+# 迭代用：与 release 同优化级别（opt-level 3、panic=abort），但不做 fat LTO、并行代码生成，编译快得多。
+# 浮点语义不变（Rust 不做 fast-math / FMA 收缩），出图应与 release 逐像素一致；交付前仍以 release 复核。
+[profile.fast]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true

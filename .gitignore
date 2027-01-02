@@ -22,6 +22,8 @@ Thumbs.db
 
 # Local installer toolchain and build output
 /installer/output/
+/ui-demo/
+/check-results/
 /installer/tools/
 
 # QA screenshots

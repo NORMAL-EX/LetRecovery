@@ -1,10 +1,11 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! Release-pipeline helper for the incremental self-updater.
 //!
 //! ```text
 //! release_update_tool validate-changelog <PENDING_CHANGELOG.json>
 //! release_update_tool release-notes <PENDING_CHANGELOG.json> <out.md>
 //! release_update_tool clear-changelog <released.json> <current.json>
-//! release_update_tool generate <package-root> <PENDING_CHANGELOG.json> <version> <build-epoch> <objects-dir>
+//! release_update_tool generate <package-root> <PENDING_CHANGELOG.json> <version> <build-epoch> <objects-dir> [--force]
 //! ```
 //!
 //! `generate` hashes every file of the final release tree except user state, stores each distinct
@@ -20,14 +21,15 @@ use std::path::{Path, PathBuf};
 use lr_core::update_manifest::{
     is_user_managed_image, render_release_notes, validate_package_path, validate_relative_path,
     validate_version, ImageEntryKind, ImageFileEntry, ObjectRef, PackageFile, PendingChangelog,
-    UpdateManifest, WimContentIndex, PRODUCT, RELEASE_MANIFEST_PATH, SCHEMA_VERSION,
+    SubtreePatch, UpdateManifest, WimContentIndex, PE_PROGRAM_DIR, PRODUCT, RELEASE_MANIFEST_PATH,
+    SCHEMA_VERSION,
 };
 
 const USAGE: &str = "usage:
   release_update_tool validate-changelog <PENDING_CHANGELOG.json>
   release_update_tool release-notes <PENDING_CHANGELOG.json> <out.md>
   release_update_tool clear-changelog <released.json> <current.json>
-  release_update_tool generate <package-root> <PENDING_CHANGELOG.json> <version> <build-epoch> <objects-dir>";
+  release_update_tool generate <package-root> <PENDING_CHANGELOG.json> <version> <build-epoch> <objects-dir> [--force]";
 
 fn main() {
     if let Err(error) = run() {
@@ -84,6 +86,16 @@ fn run() -> Result<(), String> {
             version,
             build_epoch,
             Path::new(objects),
+            false,
+        ),
+        // --force：强制升级（客户端打开时直接下载并替换，完成后自动重启）
+        ["generate", root, changelog, version, build_epoch, objects, "--force"] => generate(
+            Path::new(root),
+            Path::new(changelog),
+            version,
+            build_epoch,
+            Path::new(objects),
+            true,
         ),
         _ => Err(USAGE.to_owned()),
     }
@@ -143,6 +155,55 @@ fn store_object(source: &Path, objects: &Path) -> Result<(u64, String), String> 
         }
     }
     Ok((size, sha256))
+}
+
+/// 取出 PE 镜像里的程序目录写成小 WIM（压缩数据原样拷贝），存成对象。发布前自检：把它合并回官方镜像，
+/// 结果必须与官方镜像的逐文件索引完全一致
+fn build_subtree_patch(
+    wim: &Path,
+    objects: &Path,
+    index: &ObjectRef,
+) -> Result<Option<SubtreePatch>, String> {
+    use lr_core::wim_merge::{check_wim, extract_subtree, find, merge_subtree, WimFile};
+    let codec = lr_core::wimlib::merge_codec()?;
+    let image: u32 = 1;
+    let mut opened = WimFile::open(wim)?;
+    if find(&opened.load_image(image, &codec)?.root, PE_PROGRAM_DIR).is_none() {
+        return Ok(None);
+    }
+    drop(opened);
+    let tmp = std::env::temp_dir().join(format!("lr-update-subtree-{}", std::process::id()));
+    fs::create_dir_all(&tmp)
+        .map_err(|error| format!("cannot create {}: {error}", tmp.display()))?;
+    let result = (|| {
+        let patch = tmp.join("subtree.wim");
+        extract_subtree(wim, image, PE_PROGRAM_DIR, &patch, &codec)?;
+        check_wim(&patch, &codec)?;
+        let round_trip = tmp.join("round-trip.wim");
+        merge_subtree(wim, image, &patch, PE_PROGRAM_DIR, &round_trip, &codec)?;
+        let official = WimContentIndex::parse(
+            &fs::read(objects.join(&index.sha256))
+                .map_err(|error| format!("cannot read the WIM index: {error}"))?,
+        )?;
+        let manager = lr_core::wimlib::WimlibManager::new()?;
+        let listing = manager.list_image_entries(
+            round_trip
+                .to_str()
+                .ok_or("temporary path is not valid Unicode")?,
+            image as i32,
+        )?;
+        lr_core::update_manifest::verify_image_listing(&listing.entries, &official).map_err(
+            |error| format!("merging the subtree back does not reproduce the image: {error}"),
+        )?;
+        let (size, sha256) = store_object(&patch, objects)?;
+        Ok(Some(SubtreePatch {
+            path: PE_PROGRAM_DIR.to_owned(),
+            image,
+            object: ObjectRef { sha256, size },
+        }))
+    })();
+    let _ = fs::remove_dir_all(&tmp);
+    result
 }
 
 /// Builds the per-file index of image 1 of the bundled PE and stores every file as an object.
@@ -253,6 +314,7 @@ fn generate(
     version: &str,
     build_epoch: &str,
     objects: &Path,
+    force: bool,
 ) -> Result<(), String> {
     validate_version(version)?;
     let build_epoch: u64 = build_epoch
@@ -289,10 +351,30 @@ fn generate(
             size,
             sha256,
             wim_index: None,
+            subtree_patch: None,
         };
         if is_user_managed_image(&file.path) {
             match build_image_index(entry.path(), objects) {
-                Ok(index) => file.wim_index = Some(index),
+                Ok(index) => {
+                    // 程序目录的子树包：只改了程序时，客户端下载它直接合并进 PE 镜像
+                    match build_subtree_patch(entry.path(), objects, &index) {
+                        Ok(Some(sub)) => {
+                            println!(
+                                "{}: subtree patch {} ({} bytes)",
+                                file.path, sub.object.sha256, sub.object.size
+                            );
+                            file.subtree_patch = Some(sub);
+                        }
+                        Ok(None) => println!(
+                            "{}: no {PE_PROGRAM_DIR} in the image, no subtree patch",
+                            file.path
+                        ),
+                        Err(error) => {
+                            println!("::warning::{} gets no subtree patch: {error}", file.path)
+                        }
+                    }
+                    file.wim_index = Some(index);
+                }
                 Err(error) => println!(
                     "::warning::{} gets no per-file delta and will be downloaded whole: {error}",
                     file.path
@@ -308,6 +390,7 @@ fn generate(
         build_epoch,
         changelog: changelog.entries,
         files,
+        force,
     };
     manifest.validate()?;
     let manifest_path = RELEASE_MANIFEST_PATH

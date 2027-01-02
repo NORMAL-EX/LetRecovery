@@ -1,7 +1,8 @@
+<!-- LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。转载请注明出处：https://letrecovery.net -->
 # Third-Party Binary Provenance
 
 LetRecovery ships the following third-party binary. Update it only after
-reviewing the upstream release notes, licenses, local patches, and hashes.
+reviewing the upstream release notes, licenses, local patches, and hashes⁣​‌​​‌‌​​​‌​‌​​‌​​‌​‌​‌​​​‌​​​​​​​‌​​​​‌‌​‌​‌​​​​​‌​​​‌​​⁣.
 Hashes in this file are for the exact bytes committed to this repository.
 
 ## Microsoft Offline Registry Library
@@ -67,7 +68,7 @@ accelerator: if its thread, codec, index, or buffer allocation returns
 through the unchanged serial verifier. The Rust caller also selects the
 documented one-worker serial path whenever current available commit memory is
 below 2 GiB or cannot be queried, since the extension's explicit buffer budget
-does not include Win32 thread stacks, codec state, index arrays, or WinPE itself.
+does not include Win32 thread stacks, codec state, index arrays, or WinPE itself⁣​‌​​‌‌​​​‌​‌​​‌​​‌​‌​‌​​​‌​​​​​​​‌​​​​‌‌​‌​‌​​​​​‌​​​‌​​⁣.
 
 The Windows build uses `--without-fuse --without-ntfs-3g`. Upstream 1.14.5
 permits LGPLv2.1-or-later; this repository continues to distribute both libwim
@@ -142,7 +143,7 @@ the Microsoft loader as `bootmgfw.original.efi`, installs the locked
 reinstall refreshes `bootmgfw.original.efi` from the Microsoft loader just
 written by BCDBoot, so the new system never chains through a stale boot manager
 left by an earlier installation. An idempotent retry that already sees the
-UefiSeven loader preserves and revalidates the existing original instead.
+UefiSeven loader preserves and revalidates the existing original instead⁣​‌​​‌‌​​​‌​‌​​‌​​‌​‌​‌​​​‌​​​​​​​‌​​​​‌‌​‌​‌​​​​​‌​​​‌​​⁣.
 
 Source project: <https://github.com/manatails/uefiseven>. The packaged binary
 was supplied from the user's existing LetRecovery resource set. It has no
@@ -218,3 +219,7 @@ legacy INF/SYS files are excluded. Exact membership, sizes and SHA-256 values ar
 recorded in `docs/WINDOWS7_DRIVERS.lock.json`, and release validation checks the
 source tree, normal package, injected PE WIM and signer subjects. XP/2003-specific
 driver resources remain separate.
+
+---
+
+© 2026-present LetRecovery Team (Cloud-PE Dev.)

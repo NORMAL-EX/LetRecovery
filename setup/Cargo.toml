@@ -1,0 +1,45 @@
+# LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
+[package]
+name = "letrecovery-setup"
+version = "1.0.0"
+edition = "2021"
+rust-version.workspace = true
+license-file.workspace = true
+repository.workspace = true
+authors = ["NORMAL-EX"]
+publish = false
+description = "LetRecovery 安装与卸载程序"
+
+[features]
+# 演示：界面照常操作，但不写任何文件，也不要管理员权限。release 构建拒绝这个功能（见 build.rs）
+ui-demo = []
+
+[dependencies]
+# 界面与主程序相同（FluentRS + next-ui 的安装界面）
+fluent = { path = "../third_party/FluentRS/crates/fluent" }
+letrecovery-next-ui = { path = "../next-ui" }
+# 选盘规则、目录权限、注册表、哈希、目录清理
+lr-core = { path = "../lr-core" }
+
+anyhow = "1"
+# 解压安装内容（ZIP 的 Deflate）
+flate2 = "1"
+log = "0.4"
+rfd = "0.15"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Storage_FileSystem",
+] }
+
+[build-dependencies]
+serde_json = "1"
+winres = "0.1"
+
+[[bin]]
+name = "LetRecovery-Setup"
+path = "src/main.rs"

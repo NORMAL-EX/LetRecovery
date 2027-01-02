@@ -1,3 +1,4 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! Same-volume personal-file preservation for an offline Windows reinstall.
 //!
 //! This is deliberately narrower than a backup: only the six conventional local profile
@@ -102,7 +103,13 @@ pub struct PreservationFailure {
 
 impl std::fmt::Display for PreservationFailure {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "{}", self.error)
+        // `{:#}` must reach the full anyhow chain; otherwise logs only show the outermost
+        // context (for example "delete old-system directory C:\Windows") and hide the OS error.
+        if formatter.alternate() {
+            write!(formatter, "{:#}", self.error)
+        } else {
+            write!(formatter, "{}", self.error)
+        }
     }
 }
 
@@ -122,6 +129,9 @@ pub struct PreservationReport {
     pub deleted_entries: u64,
     pub deleted_desktop_shortcuts: u64,
     pub unresolved_desktop_shortcuts: u64,
+    /// Old-system entries that could not be deleted. After the irreversible boundary the install
+    /// continues and the image is applied over them, exactly like an install without formatting.
+    pub undeleted: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -396,56 +406,29 @@ This directory is not a complete system backup.\r\n";
     }
 
     on_irreversible();
+    // From here on the old system is being removed. A file that cannot be deleted must not stop
+    // the reinstall: stopping now would leave neither the old nor the new Windows bootable. Keep
+    // deleting what can be deleted and let the image be applied over the remainder.
+    enable_deletion_privileges();
     let mut deleted_roots = 0usize;
     let mut deleted_entries = 0u64;
     let mut deleted_desktop_shortcuts = 0u64;
+    let mut undeleted = Vec::new();
     for shortcut in &plan.desktop_shortcuts_to_remove {
-        if let Err(error) = fast_delete_path(shortcut, false) {
-            return Err(PreservationFailure {
-                stage: PreservationStage::OldSystemDeletionStarted,
-                preserved_root: plan.preserved_root.clone(),
-                error: error.context(format!(
-                    "delete preserved Desktop shortcut {}",
-                    shortcut.display()
-                )),
-            });
-        }
-        deleted_desktop_shortcuts = deleted_desktop_shortcuts.saturating_add(1);
-    }
-    for name in OLD_SYSTEM_DIRECTORIES {
-        let path = plan.target_root.join(name);
-        if !path.exists() {
-            continue;
-        }
-        match fast_remove_tree(&path) {
-            Ok(count) => {
-                deleted_roots += 1;
-                deleted_entries = deleted_entries.saturating_add(count);
-            }
+        match fast_delete_path(shortcut, false) {
+            Ok(()) => deleted_desktop_shortcuts = deleted_desktop_shortcuts.saturating_add(1),
             Err(error) => {
-                return Err(PreservationFailure {
-                    stage: PreservationStage::OldSystemDeletionStarted,
-                    preserved_root: plan.preserved_root.clone(),
-                    error: error.context(format!("delete old-system directory {}", path.display())),
-                })
+                log::warn!(
+                    "[PERSONAL FILES] preserved Desktop shortcut was kept: {}: {error:#}",
+                    shortcut.display()
+                );
             }
         }
     }
-    for name in OLD_SYSTEM_FILES {
-        let path = plan.target_root.join(name);
-        if !path.exists() {
-            continue;
-        }
-        if let Err(error) = fast_delete_path(&path, false) {
-            return Err(PreservationFailure {
-                stage: PreservationStage::OldSystemDeletionStarted,
-                preserved_root: plan.preserved_root.clone(),
-                error: error.context(format!("delete old-system file {}", path.display())),
-            });
-        }
-        deleted_roots += 1;
-        deleted_entries = deleted_entries.saturating_add(1);
-    }
+    let removal = remove_old_system_best_effort(&plan.target_root);
+    deleted_roots += removal.deleted_roots;
+    deleted_entries = deleted_entries.saturating_add(removal.deleted_entries);
+    undeleted.extend(removal.failures);
 
     Ok(PreservationReport {
         preserved_root: plan.preserved_root.clone(),
@@ -456,6 +439,7 @@ This directory is not a complete system backup.\r\n";
         deleted_entries,
         deleted_desktop_shortcuts,
         unresolved_desktop_shortcuts: plan.unresolved_desktop_shortcuts,
+        undeleted,
     })
 }
 
@@ -1582,31 +1566,51 @@ fn enumerate_directory(directory: &Path) -> Result<Vec<DirectoryEntry>> {
 /// is safe to call after the payload has been staged onto the target itself.
 pub fn delete_old_system_in_place(target_root: &Path) -> Result<InPlaceDeletionReport> {
     validate_target_root(target_root)?;
-    let mut report = InPlaceDeletionReport::default();
+    enable_deletion_privileges();
+    let removal = remove_old_system_best_effort(target_root);
+    Ok(InPlaceDeletionReport {
+        deleted_roots: removal.deleted_roots,
+        deleted_entries: removal.deleted_entries,
+        failures: removal.failures,
+    })
+}
+
+/// Result of removing the fixed old-system roots without stopping at the first failure.
+#[derive(Debug, Default)]
+struct OldSystemRemoval {
+    deleted_roots: usize,
+    deleted_entries: u64,
+    failures: Vec<String>,
+}
+
+/// At most this many undeleted entries are listed; the count of the rest is still reported.
+const MAX_LISTED_REMOVAL_FAILURES: usize = 32;
+
+fn push_removal_failure(failures: &mut Vec<String>, overflow: &mut u64, entry: String) {
+    if failures.len() < MAX_LISTED_REMOVAL_FAILURES {
+        failures.push(entry);
+    } else {
+        *overflow = overflow.saturating_add(1);
+    }
+}
+
+/// Deletes the fixed old-system directories and files on `target_root`. Every entry that can be
+/// deleted is deleted; entries that cannot are listed and left for the image to overwrite.
+/// `LetRecovery_*` roots and unknown user data are never touched because only the fixed names in
+/// [`OLD_SYSTEM_DIRECTORIES`] and [`OLD_SYSTEM_FILES`] are visited.
+fn remove_old_system_best_effort(target_root: &Path) -> OldSystemRemoval {
+    let mut removal = OldSystemRemoval::default();
+    let mut overflow = 0u64;
     for name in OLD_SYSTEM_DIRECTORIES {
         let path = target_root.join(name);
         if std::fs::symlink_metadata(&path).is_err() {
             continue;
         }
-        match fast_remove_tree(&path) {
-            Ok(count) => {
-                report.deleted_roots += 1;
-                report.deleted_entries = report.deleted_entries.saturating_add(count);
-            }
-            Err(error) => {
-                // Handle-based deletion failed part-way; a second, different API path frequently
-                // clears what remains (for example entries whose disposition was refused).
-                match std::fs::remove_dir_all(&path) {
-                    Ok(()) => report.deleted_roots += 1,
-                    Err(fallback) if fallback.kind() == std::io::ErrorKind::NotFound => {
-                        report.deleted_roots += 1
-                    }
-                    Err(fallback) => report.failures.push(format!(
-                        "{}: {error:#}; fallback: {fallback}",
-                        path.display()
-                    )),
-                }
-            }
+        let (deleted, complete) =
+            remove_tree_best_effort(&path, &mut removal.failures, &mut overflow);
+        removal.deleted_entries = removal.deleted_entries.saturating_add(deleted);
+        if complete {
+            removal.deleted_roots += 1;
         }
     }
     for name in OLD_SYSTEM_FILES {
@@ -1616,21 +1620,201 @@ pub fn delete_old_system_in_place(target_root: &Path) -> Result<InPlaceDeletionR
         }
         match fast_delete_path(&path, false) {
             Ok(()) => {
-                report.deleted_roots += 1;
-                report.deleted_entries = report.deleted_entries.saturating_add(1);
+                removal.deleted_roots += 1;
+                removal.deleted_entries = removal.deleted_entries.saturating_add(1);
             }
             Err(error) => match std::fs::remove_file(&path) {
-                Ok(()) => report.deleted_roots += 1,
+                Ok(()) => {
+                    removal.deleted_roots += 1;
+                    removal.deleted_entries = removal.deleted_entries.saturating_add(1);
+                }
                 Err(fallback) if fallback.kind() == std::io::ErrorKind::NotFound => {}
-                Err(fallback) => report.failures.push(format!(
-                    "{}: {error:#}; fallback: {fallback}",
-                    path.display()
-                )),
+                Err(fallback) => push_removal_failure(
+                    &mut removal.failures,
+                    &mut overflow,
+                    format!("{}: {error:#}; fallback: {fallback}", path.display()),
+                ),
             },
         }
     }
-    Ok(report)
+    if overflow > 0 {
+        removal.failures.push(format!(
+            "... and {overflow} more entries that could not be deleted"
+        ));
+    }
+    removal
 }
+
+/// Removes `root` recursively, continuing past entries that cannot be deleted. Returns the number
+/// of deleted entries and whether `root` itself is gone. Reparse points are deleted as links and
+/// never followed.
+fn remove_tree_best_effort(
+    root: &Path,
+    failures: &mut Vec<String>,
+    overflow: &mut u64,
+) -> (u64, bool) {
+    let metadata = match std::fs::symlink_metadata(root) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return (0, true),
+        Err(error) => {
+            push_removal_failure(failures, overflow, format!("{}: {error}", root.display()));
+            return (0, false);
+        }
+    };
+    let is_directory = metadata.is_dir();
+    if !is_directory || is_reparse_point(&metadata) {
+        return match fast_delete_path(root, is_directory) {
+            Ok(()) => (1, true),
+            Err(error) => {
+                let fallback = if is_directory {
+                    std::fs::remove_dir(root)
+                } else {
+                    std::fs::remove_file(root)
+                };
+                match fallback {
+                    Ok(()) => (1, true),
+                    Err(fallback) if fallback.kind() == std::io::ErrorKind::NotFound => (0, true),
+                    Err(fallback) => {
+                        push_removal_failure(
+                            failures,
+                            overflow,
+                            format!("{}: {error:#}; fallback: {fallback}", root.display()),
+                        );
+                        (0, false)
+                    }
+                }
+            }
+        };
+    }
+
+    let mut deleted = 0u64;
+    let mut complete = true;
+    match list_directory_names(root) {
+        Ok(names) => {
+            for name in names {
+                let (count, child_complete) =
+                    remove_tree_best_effort(&root.join(&name), failures, overflow);
+                deleted = deleted.saturating_add(count);
+                complete &= child_complete;
+            }
+        }
+        Err(error) => {
+            push_removal_failure(failures, overflow, format!("{}: {error:#}", root.display()));
+            return (deleted, false);
+        }
+    }
+    if !complete {
+        // A child is still there, so the directory cannot be empty; do not report it twice.
+        return (deleted, false);
+    }
+    match fast_delete_path(root, true) {
+        Ok(()) => (deleted.saturating_add(1), true),
+        Err(error) => match std::fs::remove_dir(root) {
+            Ok(()) => (deleted.saturating_add(1), true),
+            Err(fallback) if fallback.kind() == std::io::ErrorKind::NotFound => (deleted, true),
+            Err(fallback) => {
+                push_removal_failure(
+                    failures,
+                    overflow,
+                    format!("{}: {error:#}; fallback: {fallback}", root.display()),
+                );
+                (deleted, false)
+            }
+        },
+    }
+}
+
+#[cfg(windows)]
+fn is_reparse_point(metadata: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+}
+
+#[cfg(not(windows))]
+fn is_reparse_point(metadata: &std::fs::Metadata) -> bool {
+    metadata.file_type().is_symlink()
+}
+
+#[cfg(windows)]
+fn list_directory_names(directory: &Path) -> Result<Vec<OsString>> {
+    Ok(enumerate_directory(directory)?
+        .into_iter()
+        .map(|entry| entry.name)
+        .collect())
+}
+
+#[cfg(not(windows))]
+fn list_directory_names(directory: &Path) -> Result<Vec<OsString>> {
+    let mut names = Vec::new();
+    for entry in std::fs::read_dir(directory)? {
+        names.push(entry?.file_name());
+    }
+    Ok(names)
+}
+
+/// Enables the backup, restore and take-ownership privileges that LocalSystem holds but has
+/// disabled by default. With them enabled, opening with `FILE_FLAG_BACKUP_SEMANTICS` grants
+/// DELETE on TrustedInstaller-owned system files (where SYSTEM only has read access) and lets
+/// directory enumeration bypass list-folder ACLs. Failure only reduces what can be deleted.
+#[cfg(windows)]
+pub fn enable_deletion_privileges() {
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::{
+        CloseHandle, GetLastError, SetLastError, ERROR_NOT_ALL_ASSIGNED, ERROR_SUCCESS, HANDLE,
+    };
+    use windows::Win32::Security::{
+        AdjustTokenPrivileges, LookupPrivilegeValueW, LUID_AND_ATTRIBUTES, SE_BACKUP_NAME,
+        SE_PRIVILEGE_ENABLED, SE_RESTORE_NAME, SE_TAKE_OWNERSHIP_NAME, TOKEN_ADJUST_PRIVILEGES,
+        TOKEN_PRIVILEGES, TOKEN_QUERY,
+    };
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    let mut token = HANDLE::default();
+    if let Err(error) = unsafe {
+        OpenProcessToken(
+            GetCurrentProcess(),
+            TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY,
+            &mut token,
+        )
+    } {
+        log::warn!("[PERSONAL FILES] OpenProcessToken for old-system deletion failed: {error}");
+        return;
+    }
+    for (label, name) in [
+        ("SeBackupPrivilege", SE_BACKUP_NAME),
+        ("SeRestorePrivilege", SE_RESTORE_NAME),
+        ("SeTakeOwnershipPrivilege", SE_TAKE_OWNERSHIP_NAME),
+    ] {
+        let mut luid = Default::default();
+        let result = unsafe {
+            LookupPrivilegeValueW(PCWSTR::null(), name, &mut luid).and_then(|()| {
+                let privileges = TOKEN_PRIVILEGES {
+                    PrivilegeCount: 1,
+                    Privileges: [LUID_AND_ATTRIBUTES {
+                        Luid: luid,
+                        Attributes: SE_PRIVILEGE_ENABLED,
+                    }],
+                };
+                SetLastError(ERROR_SUCCESS);
+                AdjustTokenPrivileges(token, false, Some(&privileges), 0, None, None)
+            })
+        };
+        match result {
+            Ok(()) if unsafe { GetLastError() } == ERROR_NOT_ALL_ASSIGNED => {
+                log::warn!("[PERSONAL FILES] {label} is not held by this process")
+            }
+            Ok(()) => {}
+            Err(error) => log::warn!("[PERSONAL FILES] enabling {label} failed: {error}"),
+        }
+    }
+    unsafe {
+        let _ = CloseHandle(token);
+    }
+}
+
+#[cfg(not(windows))]
+pub fn enable_deletion_privileges() {}
 
 /// Outcome of [`delete_old_system_in_place`]. Entries that could not be removed are listed in
 /// `failures`; the image is then applied over them, exactly like an install without formatting.
@@ -1639,49 +1823,6 @@ pub struct InPlaceDeletionReport {
     pub deleted_roots: usize,
     pub deleted_entries: u64,
     pub failures: Vec<String>,
-}
-
-#[cfg(windows)]
-fn fast_remove_tree(root: &Path) -> Result<u64> {
-    use windows::Win32::Storage::FileSystem::{
-        GetFileAttributesW, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
-    };
-    let root_wide = wide(root);
-    let attrs = unsafe { GetFileAttributesW(windows::core::PCWSTR(root_wide.as_ptr())) };
-    if attrs == u32::MAX {
-        return Err(windows::core::Error::from_win32())
-            .with_context(|| format!("GetFileAttributesW({})", root.display()));
-    }
-    if attrs & FILE_ATTRIBUTE_DIRECTORY.0 == 0 {
-        fast_delete_path(root, false)?;
-        return Ok(1);
-    }
-    if attrs & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
-        fast_delete_path(root, true)?;
-        return Ok(1);
-    }
-
-    let mut deleted = 0u64;
-    for entry in enumerate_directory(root)? {
-        let path = root.join(&entry.name);
-        if entry.attributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0
-            && entry.attributes & FILE_ATTRIBUTE_REPARSE_POINT.0 == 0
-        {
-            deleted = deleted.saturating_add(fast_remove_tree(&path)?);
-        } else {
-            fast_delete_path(&path, entry.attributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0)?;
-            deleted = deleted.saturating_add(1);
-        }
-    }
-    fast_delete_path(root, true)?;
-    Ok(deleted.saturating_add(1))
-}
-
-#[cfg(not(windows))]
-fn fast_remove_tree(root: &Path) -> Result<u64> {
-    let count = walkdir::WalkDir::new(root).into_iter().count() as u64;
-    std::fs::remove_dir_all(root)?;
-    Ok(count)
 }
 
 #[cfg(windows)]
@@ -1710,10 +1851,11 @@ fn fast_delete_path(path: &Path, directory: bool) -> Result<()> {
     }
 
     let path_wide = wide(path);
-    let mut flags = FILE_FLAG_OPEN_REPARSE_POINT;
-    if directory {
-        flags |= FILE_FLAG_BACKUP_SEMANTICS;
-    }
+    // Backup semantics are required for directories and, with SeRestorePrivilege enabled, also
+    // grant DELETE on files whose ACL only gives SYSTEM read access (TrustedInstaller-owned
+    // system files). The reparse-point flag keeps links from being followed.
+    let flags = FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS;
+    let object_kind = if directory { "directory" } else { "file" };
     let handle = HandleGuard(
         unsafe {
             CreateFileW(
@@ -1827,7 +1969,7 @@ fn fast_delete_path(path: &Path, directory: bool) -> Result<()> {
         }
         Err(error) => Err(error),
     };
-    result.with_context(|| format!("mark for deletion {}", path.display()))
+    result.with_context(|| format!("mark {object_kind} for deletion {}", path.display()))
 }
 
 #[cfg(not(windows))]
@@ -1962,7 +2104,11 @@ mod tests {
             b"driver",
         )
         .unwrap();
-        let deleted = fast_remove_tree(&old).unwrap();
+        let mut failures = Vec::new();
+        let mut overflow = 0;
+        let (deleted, complete) = remove_tree_best_effort(&old, &mut failures, &mut overflow);
+        assert!(complete, "{failures:?}");
+        assert!(failures.is_empty());
         assert!(deleted >= 5);
         assert!(!old.exists());
         std::fs::remove_dir_all(root).unwrap();
@@ -2064,7 +2210,7 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn delete_api_failure_after_the_boundary_keeps_preserved_files_and_reports_partial_state() {
+    fn delete_api_failure_after_the_boundary_keeps_preserved_files_and_continues() {
         use windows::Win32::Foundation::{CloseHandle, GENERIC_READ};
         use windows::Win32::Storage::FileSystem::{CreateFileW, FILE_SHARE_READ, OPEN_EXISTING};
 
@@ -2108,11 +2254,16 @@ mod tests {
         };
         let irreversible = std::cell::Cell::new(false);
 
-        let error = execute_personal_file_preservation(&plan, || irreversible.set(true))
-            .expect_err("the non-delete-sharing handle must block old-system deletion");
+        // After the boundary a locked entry must not stop the reinstall: it is reported and the
+        // image is later applied over it.
+        let report = execute_personal_file_preservation(&plan, || irreversible.set(true))
+            .expect("an undeletable old-system file must not abort after the boundary");
 
         assert!(irreversible.get());
-        assert_eq!(error.stage, PreservationStage::OldSystemDeletionStarted);
+        assert!(report
+            .undeleted
+            .iter()
+            .any(|entry| entry.contains("locked.dll")));
         assert!(preserved_root
             .join("Alice")
             .join("Desktop")

@@ -1,3 +1,4 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! Crash-recoverable, compare-and-swap publication of completed backup images.
 //!
 //! This module deliberately does not capture or modify WIM/ESD contents. A caller first creates a

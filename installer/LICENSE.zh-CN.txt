@@ -1,77 +1,234 @@
-PolyForm 非商业许可证 1.0.0（中文参考译文）
+LetRecovery 许可证
 
-英文原文：https://polyformproject.org/licenses/noncommercial/1.0.0
+Copyright © 2026-present Cloud-PE Dev. (NORMAL-EX & hwyyds)
 
-本中文译文仅为方便阅读而提供。如译文与软件随附的 LICENSE 英文原文存在任何歧义，以英文原文为准。
+LetRecovery 以 Apache License 2.0（全文附后）授权，并附加下列条款。附加条款是授权条件的一部分；
+与 Apache License 2.0 不一致时，以附加条款为准。
 
-一、接受
 
-为了根据本条款获得任何许可，您必须同意将本条款同时作为您获得的所有许可的严格义务和条件。
+附加条款
+--------
 
-二、著作权许可
+一、商业使用须经授权。将本软件或其修改版、衍生作品用于商业目的——包括出售、出租、捆绑销售，作为
+    收费服务（如装机、定制、代编译）的一部分提供，或以其他方式直接或间接获利——须事先取得版权人
+    的书面授权。版权人在 USER_TERMS.md 中公布的条款，视为对其所列情形的授权。
 
-对于任何允许的目的，许可方授予您对本软件的著作权许可，允许您实施那些若未获许可则会侵犯许可方著作权的行为。但是，您只能依照“分发许可”分发本软件，并只能依照“修改和新作品许可”对本软件进行修改或创作基于本软件的新作品。
+    未取得授权时，严禁制作、发布或传播本软件的付费版本和盈利版本，包括但不限于：
+    （1）售卖本软件、其源代码、下载资格或激活资格；
+    （2）修改名称、图标、界面或作其他改动后售卖；
+    （3）放进付费下载、会员专享、付费课程、付费社群、付费资源包等付费内容；
+    （4）捆绑广告、推广软件，或借下载引流获利。
 
-三、分发许可
+二、复用代码须注明原作者。复制、修改或再分发本项目源代码的全部或部分（包括把其中的代码用于其他
+    项目）时，须在显著位置注明原作者 NORMAL-EX 及项目地址 https://github.com/NORMAL-EX/LetRecovery，
+    并保留本许可证与 NOTICE 文件。
 
-许可方额外授予您分发本软件副本的著作权许可。您的分发许可包括分发根据“修改和新作品许可”允许的修改和新作品。
+三、严禁发布假冒的 LetRecovery。假冒版本包括但不限于：植入恶意软件、后门、窃密程序、广告或捆绑
+    安装的版本；冒充官方或 LetRecovery 团队名义发布的版本；删除、隐藏或篡改作者、来源、许可证信息
+    的版本。
 
-四、通知
+四、侵权处理。违反上述条款的使用、修改和分发不在本许可证的授权范围内，构成侵权。版权人及其授权的
+    LetRecovery 团队有权：
+    （1）向发布者发出侵权通知。发布者须在通知发出之日起 3 日内删除全部侵权内容，并停止传播；
+    （2）向托管、分发、搜索、支付等平台发出 DMCA 删除通知、著作权侵权通知或恶意软件举报，要求平台
+         在 3 日内下架；
+    （3）公开说明侵权版本的来源和风险，提醒用户不要使用。
+    采取以上措施不影响版权人依法要求停止侵害、赔偿损失等其他权利。
 
-您必须确保，任何从您处获得本软件任何部分副本的人，也会获得本条款的副本或上述条款网址，以及许可方随本软件提供的、以“Required Notice:”开头的所有纯文本行的副本。例如：
+五、个人学习、研究及其他非商业使用无需另行授权，但须遵守本附加条款各条及 Apache License 2.0。
 
-Required Notice: Copyright (c) dddffgg
+六、本许可证适用于 v1.0.0.1 及之后的版本；此前发布的版本仍适用其发布时的许可证。版权人可以修订附加
+    条款，修订后的文本适用于随附该文本发布的版本。
 
-五、修改和新作品许可
+七、不授权整合的功能。不得把下列功能整合进本软件，即使只是自行修改、自己使用，或者不以营利为目的：
+    （1）修改机器码（俗称“解码”），即伪造或篡改计算机的硬件标识；
+    （2）用 KMS 等方式盗版激活 Windows 或其他软件；
+    （3）与上述性质相同的其他功能。
+    违反本条的，按第四条处理，并比一般侵权从重。整合后仍保留 LetRecovery 名称的，同时视为损害
+    LetRecovery 的产品名誉，处理更重。
 
-对于任何允许的目的，许可方额外授予您对本软件进行修改以及创作基于本软件的新作品的著作权许可。
+示例：2026 年 1 月 30 日，有人未经授权把 LetRecovery.zip 上传到 CSDN 下载频道，标价 69.90 元、
+“限时特惠” 39.90 元出售，截至 2026 年 12 月仍在出售。这类行为违反第一条，属于侵权。截图和举报方法
+见 https://github.com/NORMAL-EX/LetRecovery/blob/main/docs/COPYRIGHT.md。
 
-六、专利许可
+说明：附加条款限制了商业使用，因此本许可证整体不属于开放源代码促进会（OSI）定义的开源许可证。
 
-许可方授予您一项针对本软件的专利许可，覆盖许可方当前有权授予或以后有权授予、且会因您使用本软件而遭到侵犯的专利权利要求。
+以下为 Apache License 2.0 英文原文，以英文原文为准。
 
-七、非商业目的
+================================================================================
+                              Apache License
+                        Version 2.0, January 2004
+                     http://www.apache.org/licenses/
 
-任何非商业目的都是允许的目的。
+TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
 
-八、个人用途
+1. Definitions.
 
-为了公共知识的利益而进行的研究、实验和测试，以及个人学习、私人娱乐、业余项目、业余活动或宗教仪式等个人使用，在不预期任何商业应用的情况下，属于允许的目的。
+   "License" shall mean the terms and conditions for use, reproduction,
+   and distribution as defined by Sections 1 through 9 of this document.
 
-九、非商业组织
+   "Licensor" shall mean the copyright owner or entity authorized by
+   the copyright owner that is granting the License.
 
-任何慈善组织、教育机构、公共研究机构、公共安全或卫生组织、环境保护组织或政府机构对本软件的使用，无论其资金来源或由资金引起的义务如何，均属于允许的目的。
+   "Legal Entity" shall mean the union of the acting entity and all
+   other entities that control, are controlled by, or are under common
+   control with that entity. For the purposes of this definition,
+   "control" means (i) the power, direct or indirect, to cause the
+   direction or management of such entity, whether by contract or
+   otherwise, or (ii) ownership of fifty percent (50%) or more of the
+   outstanding shares, or (iii) beneficial ownership of such entity.
 
-十、合理使用
+   "You" (or "Your") shall mean an individual or Legal Entity
+   exercising permissions granted by this License.
 
-根据法律，您可能对本软件享有“合理使用”权利。本条款不限制这些权利。
+   "Source" form shall mean the preferred form for making modifications,
+   including but not limited to software source code, documentation
+   source, and configuration files.
 
-十一、不授予其他权利
+   "Object" form shall mean any form resulting from mechanical
+   transformation or translation of a Source form, including but
+   not limited to compiled object code, generated documentation,
+   and conversions to other media types.
 
-本条款不允许您向任何其他人转授或转让您的任何许可，也不阻止许可方向其他人授予许可。本条款不暗示授予任何其他许可。
+   "Work" shall mean the work of authorship, whether in Source or
+   Object form, made available under the License, as indicated by a
+   copyright notice that is included in or attached to the work
+   (an example is provided in the Appendix below).
 
-十二、专利抗辩
+   "Derivative Works" shall mean any work, whether in Source or Object
+   form, that is based on (or derived from) the Work and for which the
+   editorial revisions, annotations, elaborations, or other modifications
+   represent, as a whole, an original work of authorship. For the purposes
+   of this License, Derivative Works shall not include works that remain
+   separable from, or merely link (or bind by name) to the interfaces of,
+   the Work and Derivative Works thereof.
 
-如果您以书面形式声称本软件侵犯专利或促成了专利侵权，根据本条款授予您的专利许可将立即终止。如果您的公司提出这样的声称，则您代表该公司工作时的专利许可将立即终止。
+   "Contribution" shall mean any work of authorship, including
+   the original version of the Work and any modifications or additions
+   to that Work or Derivative Works thereof, that is intentionally
+   submitted to Licensor for inclusion in the Work by the copyright owner
+   or by an individual or Legal Entity authorized to submit on behalf of
+   the copyright owner. For the purposes of this definition, "submitted"
+   means any form of electronic, verbal, or written communication sent
+   to the Licensor or its representatives, including but not limited to
+   communication on electronic mailing lists, source code control systems,
+   and issue tracking systems that are managed by, or on behalf of, the
+   Licensor for the purpose of discussing and improving the Work, but
+   excluding communication that is conspicuously marked or otherwise
+   designated in writing by the copyright owner as "Not a Contribution."
 
-十三、违反条款
+   "Contributor" shall mean Licensor and any individual or Legal Entity
+   on behalf of whom a Contribution has been received by Licensor and
+   subsequently incorporated within the Work.
 
-当您第一次收到书面通知，被告知违反了本条款，或对本软件做出了不在您所获许可覆盖范围内的行为时，如果您在收到通知后 32 天内完全遵守本条款，并采取实际措施纠正过往的违反行为，您的许可仍可继续有效。否则，您的所有许可将立即终止。
+2. Grant of Copyright License. Subject to the terms and conditions of
+   this License, each Contributor hereby grants to You a perpetual,
+   worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+   copyright license to reproduce, prepare Derivative Works of,
+   publicly display, publicly perform, sublicense, and distribute the
+   Work and such Derivative Works in Source or Object form.
 
-十四、免责
+3. Grant of Patent License. Subject to the terms and conditions of
+   this License, each Contributor hereby grants to You a perpetual,
+   worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+   (except as stated in this section) patent license to make, have made,
+   use, offer to sell, sell, import, and otherwise transfer the Work,
+   where such license applies only to those patent claims licensable
+   by such Contributor that are necessarily infringed by their
+   Contribution(s) alone or by combination of their Contribution(s)
+   with the Work to which such Contribution(s) was submitted. If You
+   institute patent litigation against any entity (including a
+   cross-claim or counterclaim in a lawsuit) alleging that the Work
+   or a Contribution incorporated within the Work constitutes direct
+   or contributory patent infringement, then any patent licenses
+   granted to You under this License for that Work shall terminate
+   as of the date such litigation is filed.
 
-在法律允许的最大范围内，本软件按“现状”提供，不附带任何保证或条件。在任何类型的法律请求下，许可方均不对因本条款或本软件的使用或性质而产生的任何损害承担责任。
+4. Redistribution. You may reproduce and distribute copies of the
+   Work or Derivative Works thereof in any medium, with or without
+   modifications, and in Source or Object form, provided that You
+   meet the following conditions:
 
-十五、定义
+   (a) You must give any other recipients of the Work or
+       Derivative Works a copy of this License; and
 
-“许可方”是指提供本条款的个人或实体，“软件”是指许可方根据本条款提供的软件。
+   (b) You must cause any modified files to carry prominent notices
+       stating that You changed the files; and
 
-“您”是指同意本条款的个人或实体。
+   (c) You must retain, in the Source form of any Derivative Works
+       that You distribute, all copyright, patent, trademark, and
+       attribution notices from the Source form of the Work,
+       excluding those notices that do not pertain to any part of
+       the Derivative Works; and
 
-“您的公司”是指您工作的任何法律实体、独资企业或其他组织，以及控制该组织、受该组织控制或与该组织受共同控制的所有组织。“控制”是指拥有某实体的绝大部分资产，或通过投票、合同或其他方式指导其管理和政策的权力。控制可以是直接的，也可以是间接的。
+   (d) If the Work includes a "NOTICE" text file as part of its
+       distribution, then any Derivative Works that You distribute must
+       include a readable copy of the attribution notices contained
+       within such NOTICE file, excluding those notices that do not
+       pertain to any part of the Derivative Works, in at least one
+       of the following places: within a NOTICE text file distributed
+       as part of the Derivative Works; within the Source form or
+       documentation, if provided along with the Derivative Works; or,
+       within a display generated by the Derivative Works, if and
+       wherever such third-party notices normally appear. The contents
+       of the NOTICE file are for informational purposes only and
+       do not modify the License. You may add Your own attribution
+       notices within Derivative Works that You distribute, alongside
+       or as an addendum to the NOTICE text from the Work, provided
+       that such additional attribution notices cannot be construed
+       as modifying the License.
 
-“您的许可”是指根据本条款授予您的对本软件的所有许可。
+   You may add Your own copyright statement to Your modifications and
+   may provide additional or different license terms and conditions
+   for use, reproduction, or distribution of Your modifications, or
+   for any such Derivative Works as a whole, provided Your use,
+   reproduction, and distribution of the Work otherwise complies with
+   the conditions stated in this License.
 
-“使用”是指您对本软件所做的、需要您获得上述任何许可的任何事情。
+5. Submission of Contributions. Unless You explicitly state otherwise,
+   any Contribution intentionally submitted for inclusion in the Work
+   by You to the Licensor shall be under the terms and conditions of
+   this License, without any additional terms or conditions.
+   Notwithstanding the above, nothing herein shall supersede or modify
+   the terms of any separate license agreement you may have executed
+   with Licensor regarding such Contributions.
 
-Required Notice: Copyright (c) dddffgg
+6. Trademarks. This License does not grant permission to use the trade
+   names, trademarks, service marks, or product names of the Licensor,
+   except as required for reasonable and customary use in describing the
+   origin of the Work and reproducing the content of the NOTICE file.
+
+7. Disclaimer of Warranty. Unless required by applicable law or
+   agreed to in writing, Licensor provides the Work (and each
+   Contributor provides its Contributions) on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+   implied, including, without limitation, any warranties or conditions
+   of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
+   PARTICULAR PURPOSE. You are solely responsible for determining the
+   appropriateness of using or redistributing the Work and assume any
+   risks associated with Your exercise of permissions under this License.
+
+8. Limitation of Liability. In no event and under no legal theory,
+   whether in tort (including negligence), contract, or otherwise,
+   unless required by applicable law (such as deliberate and grossly
+   negligent acts) or agreed to in writing, shall any Contributor be
+   liable to You for damages, including any direct, indirect, special,
+   incidental, or consequential damages of any character arising as a
+   result of this License or out of the use or inability to use the
+   Work (including but not limited to damages for loss of goodwill,
+   work stoppage, computer failure or malfunction, or any and all
+   other commercial damages or losses), even if such Contributor
+   has been advised of the possibility of such damages.
+
+9. Accepting Warranty or Additional Liability. While redistributing
+   the Work or Derivative Works thereof, You may choose to offer,
+   and charge a fee for, acceptance of support, warranty, indemnity,
+   or other liability obligations and/or rights consistent with this
+   License. However, in accepting such obligations, You may act only
+   on Your own behalf and on Your sole responsibility, not on behalf
+   of any other Contributor, and only if You agree to indemnify,
+   defend, and hold each Contributor harmless for any liability
+   incurred by, or claims asserted against, such Contributor by reason
+   of your accepting any such warranty or additional liability.
+
+END OF TERMS AND CONDITIONS

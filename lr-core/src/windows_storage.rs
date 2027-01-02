@@ -1,3 +1,4 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! Shared, documented Win32 storage-management boundary.
 //!
 //! Configuration operations use Virtual Disk Service (VDS) COM interfaces and
@@ -35,6 +36,46 @@ pub fn simulate_restricted_storage() -> bool {
         }
         enabled
     })
+}
+
+/// The other kind of filtered storage stack: the capacity queries succeed but return made-up small
+/// numbers. With `1`, partitions are reported as at most 3 GiB and disks as at most 4 GiB, while
+/// the file systems (what Explorer shows) keep their real size. Read-only, for testing in an
+/// ordinary virtual machine.
+pub const SIMULATE_SPOOFED_STORAGE_ENV: &str = "LETRECOVERY_SIMULATE_SPOOFED_STORAGE";
+const SIMULATED_PARTITION_BYTES: u64 = 3 << 30;
+const SIMULATED_DISK_BYTES: u64 = 4 << 30;
+
+fn simulate_spoofed_storage() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        let enabled =
+            std::env::var_os(SIMULATE_SPOOFED_STORAGE_ENV).is_some_and(|value| value == "1");
+        if enabled {
+            log::warn!(
+                "[STORAGE SIMULATION] {SIMULATE_SPOOFED_STORAGE_ENV}=1: 正在模拟“硬盘容量是假数字”的环境（只影响查询，不写盘）"
+            );
+        }
+        enabled
+    })
+}
+
+/// 分区表里一个分区的长度；模拟开关打开时是假的
+pub fn reported_partition_bytes(bytes: u64) -> u64 {
+    if simulate_spoofed_storage() {
+        bytes.min(SIMULATED_PARTITION_BYTES)
+    } else {
+        bytes
+    }
+}
+
+/// 硬盘报告的容量；模拟开关打开时是假的
+pub fn reported_disk_bytes(bytes: u64) -> u64 {
+    if simulate_spoofed_storage() {
+        bytes.min(SIMULATED_DISK_BYTES)
+    } else {
+        bytes
+    }
 }
 
 /// Log one degraded-storage warning per key; later repeats go to debug so UI refreshes cannot
@@ -380,6 +421,28 @@ pub fn partition_token_is_installable_user_data(token: DiskLayoutPartitionToken)
                 0x01 | 0x04 | 0x06 | 0x07 | 0x0b | 0x0c | 0x0e
             )
         }
+    }
+}
+
+/// 类型是“基本数据”，但带着“平台必需 / 隐藏 / 不自动分配盘符”属性的 GPT 分区。
+///
+/// 有些分区、克隆工具会给磁盘上每个分区都写上这些属性，Windows 照样正常使用（issue #28）。它们不能只凭
+/// 属性就从安装目标里去掉：由调用方结合“当前系统是否给了盘符、文件系统是否正常”再决定。只读与卷影副本
+/// 仍然排除。
+pub fn partition_token_is_attributed_basic_data(token: DiskLayoutPartitionToken) -> bool {
+    match token {
+        DiskLayoutPartitionToken::Gpt {
+            partition_type,
+            attributes,
+            ..
+        } => {
+            partition_type == GPT_BASIC_DATA_PARTITION_TYPE
+                && attributes
+                    & (GPT_BASIC_DATA_ATTRIBUTE_READ_ONLY | GPT_BASIC_DATA_ATTRIBUTE_SHADOW_COPY)
+                    == 0
+                && !partition_token_is_installable_user_data(token)
+        }
+        DiskLayoutPartitionToken::Mbr { .. } => false,
     }
 }
 
@@ -2976,10 +3039,80 @@ mod platform {
         normalized(left) == normalized(right)
     }
 
+    /// Where a volume lives when it refuses to say so itself (some filter drivers reject the
+    /// extents query): ask the partition manager instead. The disk number comes from the volume,
+    /// or, when that is rejected too, from the only disk that has exactly this partition.
+    unsafe fn volume_identity_from_partition(
+        device_path: &str,
+    ) -> Result<VolumeIdentity, StorageError> {
+        const OPERATION: &str = "locate volume through the partition manager";
+        let info = volume_partition_information(device_path)?;
+        let (offset_bytes, extent_length_bytes) = u64::try_from(info.StartingOffset)
+            .ok()
+            .zip(u64::try_from(info.PartitionLength).ok())
+            .filter(|(offset, length)| *offset > 0 && *length > 0)
+            .ok_or_else(|| StorageError::new(OPERATION, "partition range is empty"))?;
+        let path = wide(device_path);
+        let handle = CreateFileW(
+            PCWSTR(path.as_ptr()),
+            0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            None,
+            OPEN_EXISTING,
+            Default::default(),
+            None,
+        )
+        .map(OwnedHandle)
+        .map_err(|error| api_error(OPERATION, error))?;
+        let disk_number = match query_present_disk_device_number(handle.0) {
+            Ok(Some((number, _))) => number,
+            _ => {
+                let mut owners = present_physical_disk_numbers()?.into_iter().filter(|disk| {
+                    disk_layout_snapshot(*disk).is_ok_and(|layout| {
+                        layout.partitions.iter().any(|partition| {
+                            partition.offset_bytes == offset_bytes
+                                && partition.size_bytes == extent_length_bytes
+                        })
+                    })
+                });
+                match (owners.next(), owners.next()) {
+                    (Some(disk), None) => disk,
+                    (None, _) => {
+                        return Err(StorageError::new(OPERATION, "no disk has this partition"))
+                    }
+                    _ => {
+                        return Err(StorageError::new(
+                            OPERATION,
+                            "more than one disk has a partition at this position",
+                        ))
+                    }
+                }
+            }
+        };
+        super::warn_storage_once(&format!("partition-position:{device_path}"), || {
+            format!(
+                "[STORAGE] {device_path} 不报告自己在硬盘上的位置，改从分区管理器得到: 磁盘={disk_number} 起点={offset_bytes} 长度={extent_length_bytes}"
+            )
+        });
+        Ok(VolumeIdentity {
+            disk_number,
+            offset_bytes,
+            extent_length_bytes,
+        })
+    }
+
     unsafe fn volume_identity_from_device_path(
         device_path: &str,
     ) -> Result<VolumeIdentity, StorageError> {
-        let extents = volume_extents_from_device_path(device_path)?;
+        let extents = match volume_extents_from_device_path(device_path) {
+            Ok(extents) => extents,
+            Err(error) => {
+                return volume_identity_from_partition(device_path).map_err(|fallback| {
+                    log::debug!("[STORAGE] {device_path} partition fallback: {fallback}");
+                    error
+                })
+            }
+        };
         if extents.len() != 1 {
             return Err(StorageError::new(
                 "query volume disk extents",
@@ -3560,7 +3693,7 @@ mod platform {
             };
             partitions.push(DiskLayoutPartitionSnapshot {
                 offset_bytes: partition.StartingOffset as u64,
-                size_bytes: partition.PartitionLength as u64,
+                size_bytes: super::reported_partition_bytes(partition.PartitionLength as u64),
                 token,
             });
         }
@@ -3575,15 +3708,25 @@ mod platform {
         // The caller's handle must carry GENERIC_READ because this IOCTL carries
         // FILE_READ_ACCESS. Reusing the same handle binds layout, length and device ID to one
         // opened PhysicalDrive object instead of mixing observations across reopen races.
+        let last_end = partitions
+            .iter()
+            .filter_map(|partition| partition.offset_bytes.checked_add(partition.size_bytes))
+            .max()
+            .unwrap_or(0);
         let exact_length = match disk_length_from_raw_handle(handle) {
+            // A disk cannot end before its own last partition: such an answer is made up by a
+            // hardware-ID spoofer and is no better than a rejected query.
+            Ok(length) if length > 0 && length < last_end => Err(format!(
+                "IOCTL_DISK_GET_LENGTH_INFO returned {length}, before the last partition ends at {last_end}"
+            )),
             Ok(length) if length > 0 => Ok(length),
             Ok(_) => Err("IOCTL_DISK_GET_LENGTH_INFO returned zero".to_owned()),
             Err(error) => Err(error.to_string()),
         }
         .or_else(
             |length_error| match disk_geometry_length_from_raw_handle(handle) {
-                Ok(length) if length > 0 => Ok(length),
-                Ok(_) => Err(format!("{length_error}; GEOMETRY_EX returned zero")),
+                Ok(length) if length > 0 && length >= last_end => Ok(length),
+                Ok(length) => Err(format!("{length_error}; GEOMETRY_EX returned {length}")),
                 Err(error) => Err(format!("{length_error}; {error}")),
             },
         );
@@ -4573,7 +4716,7 @@ mod platform {
                 "disk length response is incomplete or invalid",
             ));
         }
-        Ok(length.Length as u64)
+        Ok(super::reported_disk_bytes(length.Length as u64))
     }
 
     unsafe fn disk_geometry_length_from_raw_handle(handle: HANDLE) -> Result<u64, StorageError> {
@@ -11460,7 +11603,13 @@ pub fn physical_storage_restricted(disk_number: u32) -> bool {
         return true;
     }
     match disk_layout_snapshot(disk_number) {
-        Ok(snapshot) => snapshot.disk_size_estimated || disk_marked_degraded(disk_number),
+        Ok(snapshot) => {
+            snapshot.disk_size_estimated
+                || disk_marked_degraded(disk_number)
+                || crate::storage_truth::conflicts().iter().any(|conflict| {
+                    conflict.subject == crate::storage_truth::Subject::Disk(disk_number)
+                })
+        }
         Err(error) => {
             warn_storage_once(&format!("restricted:{disk_number}"), || {
                 format!("[STORAGE] 磁盘 {disk_number} 的分区表不可读，按受限存储处理: {error}")
@@ -12260,6 +12409,37 @@ mod tests {
                 ..expected
             }
         ));
+    }
+
+    #[test]
+    fn visibility_attributes_do_not_hide_basic_data_from_the_caller() {
+        let token = |partition_type: [u8; 16], attributes: u64| DiskLayoutPartitionToken::Gpt {
+            partition_type,
+            partition_id: [7; 16],
+            attributes,
+        };
+        for attributes in [
+            GPT_ATTRIBUTE_PLATFORM_REQUIRED,
+            GPT_BASIC_DATA_ATTRIBUTE_HIDDEN,
+            GPT_BASIC_DATA_ATTRIBUTE_NO_DRIVE_LETTER,
+        ] {
+            let value = token(GPT_BASIC_DATA_PARTITION_TYPE, attributes);
+            assert!(!partition_token_is_installable_user_data(value));
+            assert!(partition_token_is_attributed_basic_data(value));
+        }
+        // 普通分区走原来的规则；只读、卷影副本和其他类型仍然排除
+        assert!(!partition_token_is_attributed_basic_data(token(
+            GPT_BASIC_DATA_PARTITION_TYPE,
+            0
+        )));
+        assert!(!partition_token_is_attributed_basic_data(token(
+            GPT_BASIC_DATA_PARTITION_TYPE,
+            GPT_BASIC_DATA_ATTRIBUTE_READ_ONLY
+        )));
+        assert!(!partition_token_is_attributed_basic_data(token(
+            [1; 16],
+            GPT_BASIC_DATA_ATTRIBUTE_HIDDEN
+        )));
     }
 
     #[test]

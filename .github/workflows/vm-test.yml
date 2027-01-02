@@ -1,0 +1,89 @@
+# LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
+# 虚拟机测试，说明见 tools/hyperv/README.md。
+#   selftest  改了测试脚本时自动运行：检查脚本的逻辑，不需要 Hyper-V
+#   vm        手动运行：在自托管的 Windows 电脑上开虚拟机真实测试
+name: VM test
+
+on:
+  push:
+    paths: ["tools/hyperv/**", ".github/workflows/vm-test.yml"]
+  workflow_dispatch:
+    inputs:
+      package:
+        description: 完整的发布包（LetRecovery.7z 或文件夹）在 runner 电脑上的路径
+        required: true
+      windows_iso:
+        description: Windows 10 / 11 安装 ISO 在 runner 电脑上的路径
+        required: true
+      tag:
+        description: 跑哪些场景
+        type: choice
+        options: [quick, core, full]
+        default: core
+      scenario:
+        description: 只跑这些场景（可以留空），用逗号分开
+        required: false
+        default: ""
+      local_build:
+        description: 编译这个分支的代码来测
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vm-test-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
+jobs:
+  selftest:
+    if: github.event_name == 'push'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Self-test in Windows PowerShell 5.1
+        shell: powershell
+        run: .\tools\hyperv\SelfTest.ps1
+
+  vm:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: [self-hosted, windows, hyperv]
+    timeout-minutes: 1440
+    env:
+      # 输入一律经环境变量传入，不直接拼进脚本
+      LRT_PACKAGE: ${{ inputs.package }}
+      LRT_ISO: ${{ inputs.windows_iso }}
+      LRT_TAG: ${{ inputs.tag }}
+      LRT_SCENARIO: ${{ inputs.scenario }}
+      LRT_LOCAL: ${{ inputs.local_build }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        if: inputs.local_build
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & .\.github\scripts\build-win7-normal.ps1
+          cargo build -p letrecovery-pe --release --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Test in virtual machines
+        shell: powershell
+        run: |
+          $options = @{ Package = $env:LRT_PACKAGE; WindowsIso = $env:LRT_ISO; Tag = $env:LRT_TAG; WorkDir = "$env:RUNNER_TOOL_CACHE\LetRecovery-VMTest" }
+          if ($env:LRT_SCENARIO) { $options.Scenario = $env:LRT_SCENARIO }
+          $options.UseLocalBuild = $env:LRT_LOCAL -eq 'true'
+          & .\tools\hyperv\Test-LetRecovery.ps1 Run @options
+          exit $LASTEXITCODE
+      - name: Clean up
+        if: always()
+        shell: powershell
+        run: .\tools\hyperv\Test-LetRecovery.ps1 Stop -WorkDir "$env:RUNNER_TOOL_CACHE\LetRecovery-VMTest"
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vm-test-${{ github.run_number }}
+          path: ${{ runner.tool_cache }}\LetRecovery-VMTest\runs
+          retention-days: 14

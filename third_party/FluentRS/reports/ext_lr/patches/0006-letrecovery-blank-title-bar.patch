@@ -1,0 +1,49 @@
+diff --git a/crates/fluent/src/app/mod.rs b/crates/fluent/src/app/mod.rs
+index c6c5096..e98d3a5 100644
+--- a/crates/fluent/src/app/mod.rs
++++ b/crates/fluent/src/app/mod.rs
+@@ -111,7 +111,7 @@ impl<S: 'static> App<S> {
+     pub fn theme(mut self, t: ThemeMode) -> Self { self.theme = t; self }
+     /// Win11 云母背景（系统不支持时自动退回纯色）
+     pub fn mica(mut self, on: bool) -> Self { self.mica = on; self }
+-    /// 自绘标题栏：高度（DIP，WinUI 的高标题栏是 48）与图标。Windows 10 以上、有 DWM 时才用，否则仍是系统标题栏。
++    /// 自绘标题栏：高度（DIP，WinUI 的高标题栏是 48）与图标；没有图标时也不写标题。Windows 10 以上、有 DWM 时才用，否则仍是系统标题栏。
+     /// `size()` 是标题栏下面内容的大小
+     pub fn title_bar(mut self, bar: TitleBarCfg) -> Self { self.title_bar = bar; self }
+     /// 添加一页（出现在左侧导航）。icon 为 Segoe Fluent Icons 码位，'\0' 表示无图标
+@@ -136,7 +136,7 @@ impl<S: 'static> App<S> {
+         run_parts(cfg, build)
+     }
+ }
+-/// 自绘标题栏：高度（DIP）与图标；None = 系统标题栏
++/// 自绘标题栏：高度（DIP）与图标（不给就连标题也不写，左边留空）；None = 系统标题栏
+ pub type TitleBarCfg = Option<(f32, Option<title_bar::IconFn>)>;
+ /// 平台无关的应用配置
+ pub struct AppCfg { pub title: String, pub size: (f32, f32), pub theme: ThemeMode, pub mica: bool, pub title_bar: TitleBarCfg, pub pages: Vec<PageDef>, pub footer: Vec<PageDef>, pub nav: bool }
+diff --git a/crates/fluent/src/app/title_bar.rs b/crates/fluent/src/app/title_bar.rs
+index 6a77080..c00fec4 100644
+--- a/crates/fluent/src/app/title_bar.rs
++++ b/crates/fluent/src/app/title_bar.rs
+@@ -89,14 +89,14 @@ impl TitleBar {
+     fn paint_title(&mut self, cv: &mut Canvas, cx: &Ctx) {
+         let s = cx.scale;
+         let mut x = 16.0;
+-        if let Some(icon) = self.icon {
+-            let px = (ICON * s).round().max(1.0) as u32;
+-            if self.icon_pm.as_ref().map(|(p, _)| *p) != Some(px) { self.icon_pm = Some((px, icon(px))); }
+-            if let Some((_, Some(pm))) = &self.icon_pm {
+-                let y = ((cv.pm.height() as i32) - px as i32) / 2;
+-                cv.pm.draw_pixmap((x * s).round() as i32, y, pm.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
+-                x += ICON + 12.0;
+-            }
++        // 没给图标：左边留空，和 Windows 的“应用安装程序”一样。任务栏上仍是窗口标题
++        let Some(icon) = self.icon else { return };
++        let px = (ICON * s).round().max(1.0) as u32;
++        if self.icon_pm.as_ref().map(|(p, _)| *p) != Some(px) { self.icon_pm = Some((px, icon(px))); }
++        if let Some((_, Some(pm))) = &self.icon_pm {
++            let y = ((cv.pm.height() as i32) - px as i32) / 2;
++            cv.pm.draw_pixmap((x * s).round() as i32, y, pm.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
++            x += ICON + 12.0;
+         }
+         draw::text_ellipsis(cv, cx, &self.title, x, 0.0, self.height, TITLE_W - x - 8.0, 12.0, 400, self.text_color(cx));
+     }

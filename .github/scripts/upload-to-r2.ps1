@@ -1,3 +1,4 @@
+# LetRecovery (c) 2026-present LetRecovery Team (Cloud-PE Dev.). License: Apache 2.0 with additional terms, see LICENSE.
 #Requires -Version 7.2
 <#
 .SYNOPSIS
@@ -43,7 +44,7 @@
       R2_RCLONE_EXE         Use this rclone binary instead of the pinned download.
 
 .PARAMETER PublicBaseUrl
-    Optional public download base, for example https://r2.cloud-pe.cn. After publishing,
+    Optional public download base, for example https://r2.letrecovery.top. After publishing,
     every public URL is checked with a HEAD request; a mismatch only produces a warning.
 
 .PARAMETER Prefix
@@ -53,7 +54,7 @@
     Local files to publish. The file names become the object names.
 
 .EXAMPLE
-    ./upload-to-r2.ps1 -Prefix LetRecovery -Path .\LetRecovery.7z, .\installer\output\LetRecovery-Setup-x64.exe -PublicBaseUrl https://r2.cloud-pe.cn
+    ./upload-to-r2.ps1 -Prefix LetRecovery -Path .\LetRecovery.7z, .\installer\output\LetRecovery-Setup-x64.exe -PublicBaseUrl https://r2.letrecovery.top
 #>
 [CmdletBinding()]
 param(
@@ -430,7 +431,7 @@ if (-not [string]::IsNullOrEmpty($script:PublicBaseUrl)) {
     if (-not [Uri]::TryCreate($script:PublicBaseUrl, [UriKind]::Absolute, [ref]$publicUri) -or
         -not ($publicUri.Scheme -eq 'https' -or ($publicUri.Scheme -eq 'http' -and $publicUri.IsLoopback)) -or
         -not [string]::IsNullOrEmpty($publicUri.Query)) {
-        throw "-PublicBaseUrl must be an https URL such as https://r2.cloud-pe.cn"
+        throw "-PublicBaseUrl must be an https URL such as https://r2.letrecovery.top"
     }
 }
 $secretAccessKey = Get-RequiredSetting -Name 'R2_SECRET_ACCESS_KEY'

@@ -1,3 +1,4 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! XP / 2003 文本安装阶段的存储驱动集成（nLite / WinNTSetup 风格）。
 //!
 //! 让原版 XP/2003 文本安装（蓝底）阶段就能认 AHCI / NVMe 等控制器：把驱动的 `.sys`

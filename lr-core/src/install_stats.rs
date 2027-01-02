@@ -1,3 +1,4 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! 匿名安装量统计的共享规则（与服务端 `/v1/install` 一致，protocol 2）。
 //!
 //! 一次安装有三个事件：

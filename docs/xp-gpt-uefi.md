@@ -1,7 +1,8 @@
+<!-- LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。转载请注明出处：https://letrecovery.net -->
 # Windows XP / 2003 x64 GPT+UEFI 安装 + 驱动注入
 
 本分支（`feat/xp-gpt-uefi`）为 LetRecovery 增加：在 **GPT+UEFI** 下部署「已 UEFI 化」的
-Windows XP x64 映像，并在部署时把 **NVMe / 通用 AHCI / USB3(xHCI)** 驱动离线注入到目标系统。
+Windows XP x64 映像，并在部署时把 **NVMe / 通用 AHCI / USB3(xHCI)** 驱动离线注入到目标系统⁣​‌​​‌‌​​​‌​‌​​‌​​‌​‌​‌​​​‌​​​​​​​‌​​​​‌‌​‌​‌​​​​​‌​​​‌​​⁣。
 
 ## 必读：能成的前提
 
@@ -41,7 +42,7 @@ bin\drivers\xp\
 └── usb3\   amdxhc.inf/.cat + amdhub30.inf/.cat + x64\{amdxhc,amdhub30}.sys
 ```
 
-PE 端运行时优先找 `exe\drivers\xp\`，找不到再回退 `exe\bin\drivers\xp\`（与 Win7 驱动同源）。
+PE 端运行时优先找 `exe\drivers\xp\`，找不到再回退 `exe\bin\drivers\xp\`（与 Win7 驱动同源）⁣​‌​​‌‌​​​‌​‌​​‌​​‌​‌​‌​​​‌​​​​​​​‌​​​​‌‌​‌​‌​​​​​‌​​​‌​​⁣。
 注入时：所有 `.sys`（含 `x64\` 子目录）复制到 `WINDOWS\system32\drivers`，`.inf` 复制到
 `WINDOWS\inf`，并在 SYSTEM 配置单元写入：
 
@@ -79,3 +80,7 @@ PE 端运行时优先找 `exe\drivers\xp\`，找不到再回退 `exe\bin\drivers
 - USB3 用 AMD `amdxhc`（按通用 xHCI 类代码 `CC_0C0330` 通配，绝大多数 xHCI 主控可用）。
 - 注入服务默认写 `ControlSet001` 并尽力同步 `ControlSet002`；`Select\Current` 指向 001 的标准
   sysprep 映像即可。
+
+---
+
+© 2026-present LetRecovery Team (Cloud-PE Dev.)

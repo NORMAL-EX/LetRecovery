@@ -1,3 +1,4 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! Verification and hardware matching for bundled Windows 7 USB3/NVMe payloads.
 //!
 //! The bytes originate from the reviewed legacy package, but are accepted only

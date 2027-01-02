@@ -1,6 +1,7 @@
+<!-- LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。转载请注明出处：https://letrecovery.net -->
 # 原版 Windows XP / 2003（i386 介质）硬盘文本安装
 
-针对**原版 XP/2003 安装盘**（根目录是 `\I386`、没有 `\sources\install.wim` 的那种）。
+针对**原版 XP/2003 安装盘**（根目录是 `\I386`、没有 `\sources\install.wim` 的那种）⁣​‌​​‌‌​​​‌​‌​​‌​​‌​‌​‌​​​‌​​​​​​​‌​​​​‌‌​‌​‌​​​​​‌​​​‌​​⁣。
 这种介质无法像 Win7+ 那样「释放 WIM」，LetRecovery **照搬成熟工具 DSI-安装备份（PECMD
 `dsi.WCS`）的 NT5 硬盘安装做法**——即微软 `winnt32 /makelocalsource` 原生的
 `$WIN_NT$.~LS` + `$WIN_NT$.~BT` 约定，实现于 `lr-core/src/xp_i386.rs`（`install_from_i386`）。
@@ -17,7 +18,7 @@
 
 ## 准备流程（当前系统盘自动转入 PE）
 
-从正常 Windows 选择当前系统盘时，桌面端会先只读校验 `I386/AMD64` 的完整性，把源目录复制到其他安全数据分区中的会话隔离目录，写入仅含安全目录分量的 PE 配置后重启。PE 会在任何 DiskPart、格式化或目标盘写入之前再次解析并校验暂存目录；非当前系统分区或已经处于 PE 时仍可直接进入下面的部署流程。
+从正常 Windows 选择当前系统盘时，桌面端会先只读校验 `I386/AMD64` 的完整性，把源目录复制到其他安全数据分区中的会话隔离目录，写入仅含安全目录分量的 PE 配置后重启。PE 会在任何 DiskPart、格式化或目标盘写入之前再次解析并校验暂存目录；非当前系统分区或已经处于 PE 时仍可直接进入下面的部署流程⁣​‌​​‌‌​​​‌​‌​​‌​​‌​‌​‌​​​‌​​​​​​​‌​​​​‌‌​‌​‌​​​​​‌​​​‌​​⁣。
 
 目标盘 `WIN`（如 `C:`），来源 `i386_src`（如挂载盘 `G:\I386`）：
 
@@ -45,7 +46,7 @@
 **强制键（照搬 DSI `NT5部署无人值守`）**：无论内置生成还是用户自定义 `.sif`，落盘前都强制写入
 硬盘安装必需的 5 个键——`MsDosInitiated=1`、`Floppyless=1`、`AutoPartition=0`、
 `UnattendedInstall=Yes`、`OemPreinstall=Yes`。其中 **`MsDosInitiated=1` 是关键**：声明「从已有
-系统/硬盘启动、非光盘引导」，缺它文本安装会去找光盘而失败（DSI 模板里是 `"0"`，部署时被强制改 `1`）。
+系统/硬盘启动、非光盘引导」，缺它文本安装会去找光盘而失败（DSI 模板里是 `"0"`，部署时被强制改 `1`）⁣​‌​​‌‌​​​‌​‌​​‌​​‌​‌​‌​​​‌​​​​​​​‌​​​​‌‌​‌​‌​​​​​‌​​​‌​​⁣。
 
 | 是否放 `bin\xp\productkey.txt` | UnattendMode | 行为 |
 |---|---|---|
@@ -98,9 +99,13 @@ README。`.inf` 信息不全的目录会被静默跳过。
   嵌入，照搬 DSI `nt5\NT5.txt`）。
 - `lr-core/src/xp_textmode_drv.rs`：**新增**——解析驱动 `.inf` + 合并 txtsetup.sif 的文本期
   存储驱动集成（含单元测试）。
-- `正常系统端/src/ui/install_progress.rs`：`format_partition` 修无效 `/Y`（改管道确认）；
+- `desktop/src/ui/install_progress.rs`：`format_partition` 修无效 `/Y`（改管道确认）；
   i386 分支把自定义无人值守路径传入引擎。
-- `正常系统端/src/ui/system_install.rs` + `core/install_config.rs`：自定义无人值守对 XP 用
+- `desktop/src/ui/system_install.rs` + `core/install_config.rs`：自定义无人值守对 XP 用
   `*.sif` 筛选 + `validate_winnt_sif` 校验。
 - `bin/xp/README.txt`（可选产品密钥）、`bin/drivers/xp/{x86,amd64}/README.txt`（用户驱动目录）；
   `.github/workflows/build-and-release.yml`：打包 `bin/xp/` 与整个 `bin/drivers/xp/`。
+
+---
+
+© 2026-present LetRecovery Team (Cloud-PE Dev.)

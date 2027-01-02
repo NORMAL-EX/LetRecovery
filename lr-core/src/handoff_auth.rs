@@ -1,3 +1,4 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! Authentication primitives for cross-reboot handoff files.
 //!
 //! A public checksum can detect accidental corruption, but cannot prove that a writable data

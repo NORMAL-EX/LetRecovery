@@ -1,0 +1,23 @@
+[package]
+name = "fluent"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "FluentRS：WinUI 3 (Fluent 2) 风格的 Rust 原生界面库（Win7–Win11 / PE）"
+
+[dependencies]
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
+rustybuzz = "0.20"
+
+[[bin]]
+name = "fluent-demo"
+path = "src/bin/fluent-demo.rs"
+
+[[bin]]
+name = "fluent-headless"
+path = "src/bin/fluent-headless.rs"
+
+[[bin]]
+name = "fluent-gallery"
+path = "src/bin/fluent-gallery.rs"

@@ -1,3 +1,4 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! Versioned, drive-letter-independent backup authorization shared by normal Windows and WinPE.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -166,8 +167,12 @@ pub fn parse_backup_payload(content: &str) -> Result<(BackupPayloadFields, Backu
     let format = value("Format")?
         .parse::<u8>()
         .context("invalid backup Format")?;
-    if !matches!(format, 0 | 1) {
-        bail!("LRBK2 currently supports only WIM/ESD format values 0 and 1");
+    if format > 3 {
+        bail!("unsupported backup format value {format}");
+    }
+    // SWM（2）、Ghost（3）是一组文件，不能往里追加
+    if format > 1 && incremental {
+        bail!("only WIM and ESD backups can be appended to");
     }
     let swm_split_size = value("SwmSplitSize")?
         .parse::<u32>()
@@ -464,6 +469,29 @@ fn validate_windows_file_component(value: &str) -> Result<()> {
     Ok(())
 }
 
+/// 收集能读出布局的磁盘，返回 (磁盘布局, 读不出来的磁盘说明)。
+///
+/// 空读卡器、没插介质的 USB 槽这类设备会报“设备未就绪”。它们不可能是已认证的备份源或目标，跳过即可；
+/// 以前要求每一块都能读出来，多一块这样的设备备份第一步就失败（issue #27）。源或目标所在的磁盘真的读不
+/// 出来时，后面的唯一匹配会失败并报错。
+pub fn collect_readable_layouts<E: std::fmt::Display>(
+    disk_numbers: Vec<u32>,
+    mut snapshot: impl FnMut(u32) -> std::result::Result<DiskLayoutSnapshot, E>,
+) -> (Vec<(u32, DiskLayoutSnapshot)>, Vec<String>) {
+    let mut readable = Vec::with_capacity(disk_numbers.len());
+    let mut skipped = Vec::new();
+    for disk_number in disk_numbers {
+        match snapshot(disk_number) {
+            Ok(layout) => readable.push((disk_number, layout)),
+            Err(error) => {
+                log::warn!("[BACKUP] 跳过读不出布局的磁盘 {disk_number}: {error}");
+                skipped.push(format!("disk {disk_number}: {error}"));
+            }
+        }
+    }
+    (readable, skipped)
+}
+
 pub fn bind_unique_backup_volumes(
     handoff: &BackupHandoffV2,
     candidates: &[(u32, DiskLayoutSnapshot)],
@@ -560,6 +588,36 @@ mod tests {
     }
 
     #[test]
+    fn a_not_ready_card_reader_does_not_stop_the_backup() {
+        // issue #27：PE 里多出一块“设备未就绪”的磁盘 4
+        let layout = |byte: u8| DiskLayoutSnapshot {
+            disk_size_bytes: 1 << 30,
+            disk_size_estimated: false,
+            disk: crate::windows_storage::StableDiskIdentity::Gpt {
+                disk_id: [byte; 16],
+            },
+            device_id_hash: None,
+            partitions: Vec::new(),
+        };
+        let (readable, skipped) = collect_readable_layouts(vec![0, 3, 4], |number| {
+            if number == 4 {
+                Err("设备未就绪。 (0x80070015)")
+            } else {
+                Ok(layout(number as u8 + 1))
+            }
+        });
+        assert_eq!(
+            readable
+                .iter()
+                .map(|(number, _)| *number)
+                .collect::<Vec<_>>(),
+            [0, 3]
+        );
+        assert_eq!(skipped.len(), 1);
+        assert!(skipped[0].starts_with("disk 4:"));
+    }
+
+    #[test]
     fn round_trip_preserves_stable_volumes_and_policy() {
         let expected = handoff();
         let text = serialized_config(&expected);
@@ -574,6 +632,33 @@ mod tests {
         let valid = handoff();
         let marker = marker_text(&valid.session_id, b"one").unwrap();
         assert!(validate_marker(&marker, &valid, b"two").is_err());
+    }
+
+    /// SWM（2）和 Ghost（3）能新建、能替换，不能追加
+    #[test]
+    fn file_set_formats_can_be_created_and_replaced_but_not_appended() {
+        for format in [2_u8, 3] {
+            let as_format = |text: String| text.replace("Format=0", &format!("Format={format}"));
+            let mut handoff = handoff();
+            assert!(parse_backup_payload(&as_format(serialized_config(&handoff))).is_err());
+            for policy in [BackupOutputPolicy::Create, BackupOutputPolicy::Replace] {
+                handoff.output_policy = policy;
+                if policy == BackupOutputPolicy::Create {
+                    handoff.base_file = None;
+                } else {
+                    handoff.base_file = Some(BackupBaseFileIdentity {
+                        length_bytes: 4096,
+                        sha256: [9; 32],
+                    });
+                }
+                let text = serialized_config(&handoff)
+                    .replace("Incremental=true", "Incremental=false")
+                    .replace("SwmSplitSize=4096", "SwmSplitSize=4000");
+                let (fields, parsed) = parse_backup_payload(&as_format(text)).unwrap();
+                assert_eq!((fields.format, fields.swm_split_size), (format, 4000));
+                assert_eq!(parsed.output_policy, policy);
+            }
+        }
     }
 
     #[test]
@@ -608,7 +693,7 @@ mod tests {
         assert!(
             parse_backup_payload(&text.replace("Incremental=true", "Incremental=yes")).is_err()
         );
-        assert!(parse_backup_payload(&text.replace("Format=0", "Format=3")).is_err());
+        assert!(parse_backup_payload(&text.replace("Format=0", "Format=4")).is_err());
         assert!(parse_backup_payload(&text.replace("WimEngine=0", "WimEngine=9")).is_err());
         assert!(
             parse_backup_payload(&text.replace("Incremental=true", "Incremental=false")).is_err()

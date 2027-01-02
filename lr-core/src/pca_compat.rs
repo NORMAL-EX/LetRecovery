@@ -1,3 +1,4 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! Offline PCA2023 compatibility assets for supported Windows images.
 //!
 //! LetRecovery ships a small, fixed set of WIM resource packs. Selection is
@@ -518,7 +519,7 @@ fn validate_locked_package(
         }
         let target = temp.path().to_string_lossy();
         manager
-            .extract_paths(&package, image_index, &target, &[BOOTEX_BOOT_MANAGER])
+            .extract_to_read(&package, image_index, &target, &[BOOTEX_BOOT_MANAGER])
             .map_err(PcaCompatError::InvalidPackage)?;
     }
 

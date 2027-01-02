@@ -1,4 +1,709 @@
 {
   "schema_version": 1,
-  "entries": []
+  "entries": [
+    {
+      "zh-CN": "界面换上了 Fluent 图标：左侧导航改为图标加文字，选中项的样式更简洁。",
+      "en-US": "The interface now uses Fluent icons: the side navigation shows an icon with each item and a cleaner selection style."
+    },
+    {
+      "zh-CN": "欢迎页只介绍当前选中的使用模式；点击“《用户协议》”即可查看协议，去掉了多余的按钮。",
+      "en-US": "The welcome page now describes only the selected mode, the User Terms open from the link next to the checkbox, and the extra buttons are gone."
+    },
+    {
+      "zh-CN": "在线下载的保存位置移到了“关于”页，并会记住上次的选择。",
+      "en-US": "The download folder setting moved to About and is remembered."
+    },
+    {
+      "zh-CN": "在线资源列表在加载中、为空或加载失败时显示图标和简短说明，不再显示一长串错误。",
+      "en-US": "The online resource list shows an icon and a short message while loading, when empty, or when loading fails, instead of a long error."
+    },
+    {
+      "zh-CN": "精简了界面文字，不再出现“PE 端”这类内部用语。",
+      "en-US": "Interface text is shorter and no longer uses internal terms such as “PE side”."
+    },
+    {
+      "zh-CN": "重新绘制了程序图标，四个窗格大小一致。",
+      "en-US": "Redrew the app icon so its four panes are the same size."
+    },
+    {
+      "zh-CN": "安装系统时，进度页会显示步骤条，标出进行到哪一步；经 PE 安装时，最后一步“重启后安装”会在重启后完成。",
+      "en-US": "The install progress page now shows a steps bar with the current stage. When installing through PE, the last step, “Install after restart”, finishes after the PC restarts."
+    },
+    {
+      "zh-CN": "“重启到维护环境”的窗口只显示一行固定提示，不再逐条显示准备细节；失败时完整显示原因。",
+      "en-US": "The “Restart into maintenance mode” window now shows one fixed line instead of each preparation step, and shows the full reason if it fails."
+    },
+    {
+      "zh-CN": "小白模式点击安装后，会先询问是否保留桌面、文档等个人文件；选择保留后，这些文件会在重装后放回原处。",
+      "en-US": "In easy mode, clicking Install first asks whether to keep personal files such as Desktop and Documents; kept files are put back after the reinstall."
+    },
+    {
+      "zh-CN": "4 月 1 日打开程序，也许会有一点小惊喜。",
+      "en-US": "Open the app on April 1 for a small surprise."
+    },
+    {
+      "zh-CN": "首次使用时用卡片选择使用模式，选中的模式会用蓝色卡片标出。",
+      "en-US": "On first start, usage modes are shown as cards and the selected one is outlined in blue."
+    },
+    {
+      "zh-CN": "“关于”页的版本号改为标签显示。",
+      "en-US": "The About page shows the version as tags."
+    },
+    {
+      "zh-CN": "程序图标改为直接由矢量 Logo 生成，高分辨率屏幕上更清晰。",
+      "en-US": "The app icon is now rendered from the vector logo and stays sharp on high-resolution screens."
+    },
+    {
+      "zh-CN": "保留桌面、文档等个人文件重装系统时，不会再因为个别旧系统文件删不掉而在格式化阶段停止安装。",
+      "en-US": "When reinstalling while keeping personal files such as Desktop and Documents, the install no longer stops at the format step because a few old system files cannot be deleted."
+    },
+    {
+      "zh-CN": "任务栏上的程序图标会显示安装、备份和升级的进度。",
+      "en-US": "The taskbar button now shows the progress of installs, backups and updates."
+    },
+    {
+      "zh-CN": "升级提示改为和软件一致的界面，文字更简洁。",
+      "en-US": "Update prompts now look like the rest of the app and use shorter text."
+    },
+    {
+      "zh-CN": "无人值守安装启用内置 Administrator 账户时，可以不设置密码。",
+      "en-US": "With unattended install, the built-in Administrator account can now be enabled without a password."
+    },
+    {
+      "zh-CN": "安装包损坏时，安装程序会直接停止并撤销，不再提示跳过文件。",
+      "en-US": "If the installer package is damaged, setup now stops and rolls back instead of offering to skip files."
+    },
+    {
+      "zh-CN": "新系统首次登录时的收尾工作改由 LetRecovery 自带程序完成，不再依赖 PowerShell 脚本。",
+      "en-US": "Finishing tasks at the first sign-in of the new system now run in LetRecovery's own helper instead of PowerShell scripts."
+    },
+    {
+      "zh-CN": "无人值守安装时，可以把当前电脑的固定 IP、子网掩码、网关和 DNS 带到新系统，装好后自动生效。",
+      "en-US": "With unattended install, the current static IP address, subnet mask, gateway and DNS servers can be carried over to the new system and take effect automatically."
+    },
+    {
+      "zh-CN": "工具箱和硬件信息页不再重复显示页面说明，内容从标题下方直接开始。",
+      "en-US": "The Tools and Hardware Info pages no longer repeat their description, so the content starts right below the page title."
+    },
+    {
+      "zh-CN": "列表为空、正在加载和加载失败时的图标换成了 Fluent 图标；系统安装和系统备份页找不到分区时，列表里会提示怎样重新查找。",
+      "en-US": "Empty, loading and error states now use Fluent icons, and the install and backup pages say how to search again when no partition is found."
+    },
+    {
+      "zh-CN": "还没选系统镜像时打开高级选项，“系统设置”下会提示先选择镜像，不再是一片空白。",
+      "en-US": "Before a system image is chosen, the advanced options now ask you to choose one instead of showing an empty system settings section."
+    },
+    {
+      "zh-CN": "备份格式、增量备份和“无损扩大 C 盘”的文字统一了括号和空格。",
+      "en-US": "Brackets and spacing are now consistent in the backup format names, the incremental backup option and “Extend C: Drive (Lossless)”."
+    },
+    {
+      "zh-CN": "“关于”页不再重复显示产品名称和版本号。",
+      "en-US": "The About page no longer shows the product name and version twice."
+    },
+    {
+      "zh-CN": "分区列表里的“当前系统”和系统备份页的“直接备份”提示也改用全角括号，和其他文字一致。",
+      "en-US": "In the Chinese interface, the “Current System” partition label and the “Direct backup” hint now use full-width brackets like the rest of the text."
+    },
+    {
+      "zh-CN": "高级选项里的“禁用用户账户控制（UAC）”、快速分区和无损扩大 C 盘里的大小设置、镜像校验进度等其余文字也统一使用全角括号。",
+      "en-US": "In the Chinese interface, the remaining labels and messages, such as “Disable User Account Control (UAC)”, the size fields in Quick Partition and Extend C: Drive, and the image verification progress, now also use full-width brackets."
+    },
+    {
+      "zh-CN": "非中文界面下，预装软件下载时的进度提示（正在重试、已跳过、已下载、下载完成）不再显示中文。",
+      "en-US": "Progress messages while downloading preinstalled software (retrying, skipped, downloaded, finished) are now translated instead of always appearing in Chinese."
+    },
+    {
+      "zh-CN": "新界面 LetRecovery (Next) 内部测试版：主页按节日与时段问候；系统安装、系统备份、在线下载、硬件信息、设置与关于都已改用新界面，工具箱的大部分工具也可在新界面中使用。其余功能在经典界面中打开，可随时切换。",
+      "en-US": "New LetRecovery (Next) interface, internal preview: the home page greets you by holiday or time of day, and system installation, backup, online downloads, hardware info, settings and About now use the new interface, as do most toolbox tools. The remaining features open in the classic interface, which you can switch to at any time."
+    },
+    {
+      "zh-CN": "启动时显示启动界面；内部测试版自构建起 30 天后到期。",
+      "en-US": "A splash screen now appears at startup. Internal preview builds expire 30 days after they are built."
+    },
+    {
+      "zh-CN": "PE 端的安装、备份、扩容进度窗口改用新界面，步骤、进度与结果一目了然；可在其中查看高级选项、错误详情和恢复信息。",
+      "en-US": "The installation, backup and partition-extension progress window in PE now uses the new interface, showing steps, progress and results at a glance, with advanced options, error details and recovery information available from it."
+    },
+    {
+      "zh-CN": "检测到系统时间不准确时在主页提示同步；在线资源因时间问题无法加载时会说明原因，同步后自动重新加载。同步时间改为按 UTC 设置，不再把其他时区的电脑改成北京时间。",
+      "en-US": "When the system clock is wrong, the home page offers to sync it. If online resources fail to load because of the clock, the message says so and they reload automatically after syncing. Time sync now sets UTC, so computers outside UTC+8 are no longer set to Beijing time."
+    },
+    {
+      "zh-CN": "版本号改为 v1.x.x.x 格式。",
+      "en-US": "Version numbers now use the v1.x.x.x format."
+    },
+    {
+      "zh-CN": "许可证改为 Apache License 2.0 及附加条款：商业使用须经授权，复用代码须注明原作者。",
+      "en-US": "The license is now the Apache License 2.0 with additional terms: commercial use requires authorization, and reused code must credit the original author."
+    },
+    {
+      "zh-CN": "新界面：导航栏的返回按钮可以用了，打开工具或“高级选项”后点它回到上一级，页面里不再另放“返回”；对话框改用标准样式，始终在窗口中央，内容较长时可以滚动。",
+      "en-US": "New UI: the navigation Back button now works. After opening a tool or Advanced options it takes you back one level, and pages no longer show a separate Back link. Dialogs use the standard style, always stay centered in the window, and scroll when their content is long."
+    },
+    {
+      "zh-CN": "新界面的启动界面改用系统原生的窗口边框和阴影（Windows 11 上为圆角），没有标题栏按钮，加载动画更流畅。",
+      "en-US": "The new UI's startup screen now uses the native window border and shadow (rounded corners on Windows 11) with no title bar buttons, and its loading animation is smoother."
+    },
+    {
+      "zh-CN": "修复：在线下载等页面点“重试”后不再一闪就显示失败；硬件信息页点“刷新”后按钮不再错位；设置里的主题选项改叫“浅色模式”“深色模式”。",
+      "en-US": "Fixed: pressing Retry on the online download page and similar pages no longer shows the failure again in a flash; the buttons on the Hardware page no longer shift after pressing Refresh; the theme options in Settings are now called “Light mode” and “Dark mode”."
+    },
+    {
+      "zh-CN": "新界面更紧凑：表格按行数收紧，管理 BitLocker 等页面的操作放在一行；高级选项改为顶部选项卡加可折叠卡片，开关靠右；工具和高级选项的标题改为面包屑，切换页面后再回来会回到上一级；应答文件移到高级选项。",
+      "en-US": "The new UI is more compact: tables fit their rows, actions on pages such as Manage BitLocker sit on one line, Advanced options use top tabs with collapsible cards and right-aligned switches, tools and Advanced options show a breadcrumb title and return to the parent view after you switch pages, and the answer file setting moved to Advanced options."
+    },
+    {
+      "zh-CN": "设置里可以选择使用模式（小白、正常、高级）；小白模式只显示主页、系统安装、设置和关于，一键安装可以勾选保留个人文件。",
+      "en-US": "Settings now let you choose the usage mode (Beginner, Standard, Advanced). Beginner mode shows only Home, System Installation, Settings and About, and one-click install can keep your personal files."
+    },
+    {
+      "zh-CN": "复制、同步时间、启动工具等按钮完成后会短暂显示对号；硬件信息自动更新，不再需要刷新；在线资源加载失败时显示更清楚的提示。",
+      "en-US": "Copy, Sync time and tool launch buttons briefly show a check mark when done; hardware information updates automatically without a Refresh button; and a clearer message appears when online resources fail to load."
+    },
+    {
+      "zh-CN": "高级选项新增“系统优化”，共 45 项（显示文件扩展名、桌面显示“此电脑”、关闭开始菜单广告、任务栏靠左、关闭快速启动等），安装时写入新系统；小白模式的一键安装也可以勾选其中常用的几项。",
+      "en-US": "Advanced options add 45 System tweaks (show file extensions, This PC on the desktop, no Start menu ads, left-aligned taskbar, fast startup off and more) that are applied to the new system during installation; one-click install in Beginner mode offers the most common ones."
+    },
+    {
+      "zh-CN": "新界面：加载中改为居中的加载提示；分区、BitLocker 状态和硬件信息会自动更新，不再需要刷新按钮；安装、备份和工具会默认选中一个分区或系统，没有可选项时显示空状态；卡片加了图标，按钮宽度一致；子页面标题改为带动画的面包屑。",
+      "en-US": "New UI: loading now shows a centered indicator; partitions, BitLocker status and hardware information update automatically without Refresh buttons; installation, backup and tools preselect a partition or system and show an empty state when there is none; cards have icons, buttons have equal widths, and sub-page titles use an animated breadcrumb."
+    },
+    {
+      "zh-CN": "“安装 VMware Tools”只在 VMware 虚拟机里显示。",
+      "en-US": "“Install VMware Tools” is now shown only inside VMware virtual machines."
+    },
+    {
+      "zh-CN": "首次运行的用户协议按界面语言显示（简体中文、繁体中文、英语、德语、法语、日语、韩语）。",
+      "en-US": "The user terms shown on first run now follow the interface language (Simplified and Traditional Chinese, English, German, French, Japanese and Korean)."
+    },
+    {
+      "zh-CN": "程序升级改在新界面的对话框里完成：更新日志、下载与替换进度、结果都在同一个对话框里显示。",
+      "en-US": "Program updates now run in a dialog in the new interface, which shows the changelog, download and installation progress, and the result."
+    },
+    {
+      "zh-CN": "新界面：修正切换语言后导航栏仍显示中文和一些未翻译的文字；硬件信息把同一类的多个设备合并到一张卡片；卡片圆角统一；第一次切换页面时不再闪一下加载中。",
+      "en-US": "New UI: the navigation pane and a few remaining texts now follow the selected language, multiple devices of the same kind are grouped into one card in Hardware information, card corners are consistent, and the first switch to a page no longer flashes a loading indicator."
+    },
+    {
+      "zh-CN": "系统安装和系统备份的进度上方加了步骤条，能看到当前进行到哪一步。",
+      "en-US": "System installation and backup now show a step bar above the progress, so you can see the current stage."
+    },
+    {
+      "zh-CN": "新界面的设置页加入下载位置、下载线程、WIM 引擎、日志记录和匿名统计。",
+      "en-US": "Settings in the new interface now include the download location, download threads, WIM engine, logging and anonymous statistics."
+    },
+    {
+      "zh-CN": "新界面：修正收起或展开导航栏、分区信息自动更新时页面抖动，以及换语言后部分文字要鼠标经过才更新；高级选项每一项加了图标；硬件信息不再重复显示设备数量。",
+      "en-US": "New UI: the page no longer jitters when the navigation pane opens or closes or when partition information refreshes, all text updates right after changing the language, every Advanced options item has an icon, and Hardware information no longer repeats device counts."
+    },
+    {
+      "zh-CN": "新界面：选择镜像、对话框内容变化、加载数据时页面不再上下跳；收起和展开导航栏更流畅；信息栏关闭时淡出。",
+      "en-US": "New UI: the page no longer jumps when choosing an image, when dialog content changes or while data loads; opening and closing the navigation pane is smoother; and info bars fade out when closed."
+    },
+    {
+      "zh-CN": "小白模式：一键安装的选项收进“高级选项”，进入小白模式时窗口自动缩小。",
+      "en-US": "Beginner mode: one-click install options are grouped under Advanced options, and the window shrinks automatically when Beginner mode is turned on."
+    },
+    {
+      "zh-CN": "修正：输入框右键菜单总是英文、换语言后部分文字和步骤条不更新、复制按钮在“已复制”时再点会闪回“复制”、从工具箱同步时间后多弹一次通知。",
+      "en-US": "Fixed: the text box context menu was always in English, some texts and step names did not update after changing the language, clicking Copy again flashed back to “Copy”, and syncing the time from the Toolbox showed an extra notification."
+    },
+    {
+      "zh-CN": "高级模式下的“生成自动化”迁到新界面：系统安装和系统备份页可以按当前设置生成 CLI 配置和启动脚本。",
+      "en-US": "“Generate automation” in Advanced mode is now part of the new interface: the System Installation and System Backup pages can generate a CLI configuration and launcher script from the current settings."
+    },
+    {
+      "zh-CN": "新界面已包含全部功能，设置里去掉了“经典界面”切换；PE 程序启动失败时的提示也改为新界面窗口。",
+      "en-US": "The new interface now covers every feature, so the Classic interface switch was removed from Settings; startup errors in the PE program are also shown in a new-style window."
+    },
+    {
+      "zh-CN": "生成自动化时会带上选中的系统优化项（合成的注册表文件与配置放在一起）。",
+      "en-US": "Generated automation now includes the selected system tweaks; the combined registry file is saved next to the configuration."
+    },
+    {
+      "zh-CN": "新界面的系统安装页加入“启动签名”（自动、PCA2011、PCA2023），一键分区格式化已有分区时可以选分配单元大小和是否快速格式化，与经典界面一致。",
+      "en-US": "The System Installation page in the new interface adds the boot signature choice (Auto, PCA2011, PCA2023), and formatting an existing partition in Quick Partition offers the allocation unit size and quick format option, as in the classic interface."
+    },
+    {
+      "zh-CN": "PE 端：安装、备份、扩容进行中真正不能关闭进度窗口；出错时可以一键复制日志路径；窗口大小不超过屏幕，在 800×600 等低分辨率下也能完整显示。",
+      "en-US": "PE: the progress window can no longer be closed while an installation, backup or expansion is running; the log path can be copied with one click after an error; and windows fit on low-resolution screens such as 800×600."
+    },
+    {
+      "zh-CN": "在 PE 里使用新界面时，安装和备份只在能确定目标时才预先选中分区，设置里不再显示 PE 不支持的使用模式。",
+      "en-US": "In WinPE, the new interface preselects an installation or backup partition only when the target is unambiguous, and Settings no longer shows the usage mode that WinPE does not support."
+    },
+    {
+      "zh-CN": "修正：信息栏关闭时的淡出动画实际没有显示；切换工具时可能显示上一个工具的目标列表；硬件信息会误删数值恰好等于设备数的行。",
+      "en-US": "Fixed: the info bar close fade never actually showed; switching tools could show the previous tool’s target list; and the hardware page could drop rows whose value happened to equal the device count."
+    },
+    {
+      "zh-CN": "直接安装、直接备份完成后步骤条全部打对号；小白模式启动时直接用小窗口；有写入任务时不能切换使用模式；XP / 2003 镜像不提供系统优化项；旧的 ANSI（GBK）注册表文件也能与系统优化合并。",
+      "en-US": "Steps are all checked after a direct installation or backup; Beginner mode starts in the smaller window; the usage mode can’t be changed while a write task runs; system tweaks are not offered for XP / 2003 images; and older ANSI (GBK) registry files can be merged with system tweaks."
+    },
+    {
+      "zh-CN": "修正：切换界面语言后，硬件信息、关于页说明与版权、备份默认名称与说明、在线资源名称仍显示旧语言；现在会按新语言重新读取或显示。",
+      "en-US": "Fixed: after switching the interface language, hardware information, the About description and credits, the default backup name and description, and online resource names stayed in the previous language; they are now reloaded or shown in the new language."
+    },
+    {
+      "zh-CN": "在线资源加载失败时可以展开“详细信息”查看并复制具体原因；分区表格的列宽按表头和内容分配，英文等较长的语言不再截断表头；没有管理员权限时硬件信息改用 WMI 列出磁盘。",
+      "en-US": "When online resources fail to load, “Details” shows the exact reason and can be copied; partition table columns are sized from their headers and contents so longer languages no longer cut off headers; and without administrator rights the hardware page lists disks through WMI."
+    },
+    {
+      "zh-CN": "新增强制升级：发布时标记为必须安装的版本，打开软件且联网时会自动下载并替换，完成后自动重启。",
+      "en-US": "Added forced updates: releases marked as required are downloaded and installed automatically when LetRecovery starts with a network connection, then it restarts."
+    },
+    {
+      "zh-CN": "修正：英文等语言下硬件信息把显卡、磁盘拆成两张卡片，并多出一张只有数量的卡片；带图标的折叠卡片展开后上下颜色一致（与 Windows 设置相同）。",
+      "en-US": "Fixed: in English and other languages the hardware page split graphics adapters and disks into a separate card plus a count-only card; expanded cards with icons now use one background color, as in Windows Settings."
+    },
+    {
+      "zh-CN": "PE 镜像里只有程序更新时，改为下载只含程序目录的小 WIM 包，直接合并进 PE 镜像（不解压、不重新压缩），下载更少、更新更快。",
+      "en-US": "When only the LetRecovery program inside the PE image changes, the updater now downloads a small WIM containing just the program folder and merges it straight into the PE image without decompressing or recompressing, so updates download less and finish faster."
+    },
+    {
+      "zh-CN": "删除了旧的经典界面，程序与 PE 端都只使用新界面；PE 端新界面窗口无法创建时不显示界面照常执行，失败时提示。",
+      "en-US": "The old classic interface has been removed; LetRecovery and its PE program now use only the new interface. If the PE window can't be created, the operation still runs without a window and reports failures."
+    },
+    {
+      "zh-CN": "对话框总是居中；拖动改变窗口大小更流畅；软件分类与预装软件改为侧向导航；执行操作时锁住导航。",
+      "en-US": "Dialogs are always centered, resizing the window is smoother, software categories and preinstalled apps use side navigation, and navigation is locked while an operation runs."
+    },
+    {
+      "zh-CN": "在线下载的系统镜像可以直接“安装”：先在线读取镜像里的版本信息，安装页马上可以选版本、设高级选项，下载完成后开始安装。",
+      "en-US": "System images in Online Download can be installed directly: the image details are read online, so you can pick the edition and set advanced options while it downloads, then install when it finishes."
+    },
+    {
+      "zh-CN": "PE 端进度界面更简洁：进度在上、步骤在下，居中显示，不再有按钮和完成提示栏；没选镜像时高级选项也显示通用选项。",
+      "en-US": "The PE progress screen is simpler and centered, with no buttons or completion bar; advanced options now show the general options even before an image is chosen."
+    },
+    {
+      "zh-CN": "安装或备份在重启前取消时，会删掉这次复制到硬盘上的暂存文件和写了一半的备份文件；开始前就有的文件不动。",
+      "en-US": "Cancelling an installation or backup before the restart now deletes the files it copied to disk and any half-written backup file; files that existed beforehand are left alone."
+    },
+    {
+      "zh-CN": "主页换了新样子：按这台电脑的实际情况给出提示，比如时间不对、C 盘快满、系统停止更新，并能直接同步时间或去清理；还会显示电脑概况。可以在设置里关掉主页。",
+      "en-US": "The home page is new. It gives tips based on this PC, such as a wrong clock, a full drive C or a system that no longer gets updates, and lets you sync the time or clean up right away. It also shows an overview of the PC. You can turn the home page off in Settings."
+    },
+    {
+      "zh-CN": "新增公告：重要消息会显示成提示条或弹窗，看过的不再出现。",
+      "en-US": "Added announcements: important news appears as a tip bar or a dialog. Ones you have read do not come back."
+    },
+    {
+      "zh-CN": "工具箱新增“清理 C 盘”：清理临时文件、更新缓存、浏览器缓存等，也能找出大文件；会丢东西的项目不默认勾选，并写明后果。",
+      "en-US": "The toolbox has a new “Clean up drive C”. It removes temporary files, update and browser caches and more, and finds large files. Items that delete something you may want are not selected by default and say what happens."
+    },
+    {
+      "zh-CN": "一键分区改成分区图：右键点分区就能新建、调整大小、改盘符、格式化、删除，扩大 C 盘也在这里。与 Windows 在同一块硬盘上的普通数据分区现在也可以删除和格式化。",
+      "en-US": "Partitioning now uses a visual map. Right-click a partition to create, resize, reletter, format or delete it; expanding drive C is here too. Ordinary data partitions on the same disk as Windows can now be deleted and formatted."
+    },
+    {
+      "zh-CN": "在线下载改成卡片，可以搜索软件，并能直接安装。软件可以选安装位置，已经装过的软件更新时沿用原来的位置（支持 NSIS 和 Inno Setup 安装程序）。",
+      "en-US": "Online downloads are now shown as cards. You can search for software and install it directly, and choose where it goes. Updates keep the existing location (for NSIS and Inno Setup installers)."
+    },
+    {
+      "zh-CN": "备份可以存到 exFAT 分区。电脑上有没插卡的读卡器这类设备时，备份不再失败；备份失败的原因会写进日志。",
+      "en-US": "Backups can be saved to exFAT partitions. Devices such as an empty card reader no longer make backups fail, and the reason for a failure is written to the log."
+    },
+    {
+      "zh-CN": "经 PE 安装时可以使用自定义无人值守文件；驱动很多时不再提示文件过多，重复的驱动只保留一份。需要新的 PE 镜像。",
+      "en-US": "Custom unattend files now work for installations through PE. Large driver sets no longer fail because of too many files, and duplicate drivers are kept only once. This needs the new PE image."
+    },
+    {
+      "zh-CN": "修复：有的硬盘被其他分区工具设置过特殊属性，选择分区时列表是空的。",
+      "en-US": "Fixed: the partition list was empty on disks where another partitioning tool had set special attributes."
+    },
+    {
+      "zh-CN": "重启后没能进入安装环境（例如黑屏）时，下次会自动改用兼容显示模式，也可以在设置里手动打开。",
+      "en-US": "If the install environment does not start after a restart, for example because the screen stays black, the next attempt uses a compatible display mode. You can also turn it on in Settings."
+    },
+    {
+      "zh-CN": "修复：在线目录里有空分类时，可能下载到另一个软件。",
+      "en-US": "Fixed: when the online catalog contained an empty category, a different program could be downloaded."
+    },
+    {
+      "zh-CN": "许可证写得更明确：严禁未经授权的付费版本和假冒版本，发现后会要求 3 日内下架。个人免费使用不受影响。",
+      "en-US": "The license is clearer: unauthorized paid versions and counterfeits are prohibited, and removal is requested within 3 days. Free personal use is not affected."
+    },
+    {
+      "zh-CN": "安装程序换成了新界面，并会自动选安装位置：优先选重装系统后还在的盘，再看剩余空间和是不是固态硬盘。安装中途取消或出错，原来的程序不受影响。",
+      "en-US": "The installer has a new interface and picks the best location: a drive that survives a reinstall first, then free space and whether it is an SSD. If you cancel or something goes wrong, the existing program is not affected."
+    },
+    {
+      "zh-CN": "下载位置和软件安装位置会按剩余空间、磁盘类型自动选择，并说明原因；也可以改成自己的位置，随时恢复自动选择。",
+      "en-US": "The download and software install locations are now chosen automatically from free space and drive type, with the reason shown. You can still set your own location and switch back at any time."
+    },
+    {
+      "zh-CN": "工具箱新增“查找文件”：输入名称，马上列出整台电脑里符合的文件，可以按文档、图片、视频、系统镜像等类别筛选。",
+      "en-US": "The toolbox now has Find files: type a name to list every matching file on the PC at once, and filter by documents, pictures, videos, system images and more."
+    },
+    {
+      "zh-CN": "选择系统镜像时，点输入框右边的箭头会列出电脑上所有可以安装的镜像，PE 和启动盘不会列出来；只找到一个时直接选好。也可以照常输入路径。",
+      "en-US": "When choosing a system image, the arrow in the box now lists every installable image on the PC. PE and boot discs are left out, and a single result is selected for you. You can still type a path."
+    },
+    {
+      "zh-CN": "解锁 BitLocker 时可以点“帮我找一找”：程序会在各个盘和 U 盘上找恢复密钥文件，找到能用的就直接解锁。",
+      "en-US": "When unlocking BitLocker, select Find it for me: the program searches all drives and USB drives for recovery key files and unlocks the partition with the one that fits."
+    },
+    {
+      "zh-CN": "主页认得更多情况：硬盘快要坏了、分区还锁着、设备没有驱动、时区不对、更新等着重启、太久没有备份、屏幕没用上最高刷新率等，还有二十四节气。",
+      "en-US": "The home page recognizes more situations: a failing drive, locked partitions, missing drivers, a wrong time zone, updates waiting for a restart, no recent backup, an unused higher refresh rate and more, plus the 24 solar terms."
+    },
+    {
+      "zh-CN": "下载失败的预装软件会在进入新系统的桌面后重新下载安装，右下角的小弹窗显示进度，装好变成对勾。",
+      "en-US": "Preinstalled apps that failed to download are downloaded and installed again once the new desktop appears. A small pop-up in the corner shows progress and ends with a check mark."
+    },
+    {
+      "zh-CN": "恢复个人文件时不再占满整个屏幕，改为右下角的小弹窗。",
+      "en-US": "Restoring personal files no longer takes over the screen; a small pop-up in the corner shows it instead."
+    },
+    {
+      "zh-CN": "新系统里的收尾工作不再使用 PowerShell 脚本。全部完成后清除安装留下的文件、计划任务和应答文件，只留下日志，方便以后查问题。",
+      "en-US": "Finishing work in the new system no longer uses PowerShell scripts. When everything is done, leftover files, scheduled tasks and answer files are removed; only the logs stay, in case you need to look into a problem later."
+    },
+    {
+      "zh-CN": "高级选项里可以选“在桌面保留 LetRecovery”和“把现在用的软件装回来”。在线目录里没有的软件会列成清单，放到新桌面上。",
+      "en-US": "Advanced options can keep LetRecovery on the desktop and bring back the apps you use now. Apps not in the online catalogue are listed in a text file on the new desktop."
+    },
+    {
+      "zh-CN": "开始重装之前会先检查：个人文件会不会被清空、有没有接电源、硬盘是否快坏了、其他盘是否需要恢复密钥。",
+      "en-US": "A check runs before reinstalling: whether personal files would be erased, whether the PC is on battery, whether the disk is failing, and whether other drives will need a recovery key."
+    },
+    {
+      "zh-CN": "工具箱新增“制作启动 U 盘”，电脑进不了系统时可以用它修复或重装。",
+      "en-US": "New tool: create a bootable USB drive to repair or reinstall a PC that won’t start."
+    },
+    {
+      "zh-CN": "主页可以搜索功能，输入“扩容”“忘记密码”“开不了机”就能找到对应的工具。",
+      "en-US": "Search for features on the home page: type what you want to do, such as “enlarge C” or “forgot password”."
+    },
+    {
+      "zh-CN": "设置里可以把日志打包到桌面，用户名、密钥等个人信息会先去掉。",
+      "en-US": "Settings can pack the logs into a ZIP on the desktop; user names, keys and other personal details are removed first."
+    },
+    {
+      "zh-CN": "程序文件被改动过，或者附带的运行库没有微软签名时，启动后会提醒。仍然可以继续使用。",
+      "en-US": "LetRecovery warns you after starting if its files were changed or a bundled runtime lacks Microsoft’s signature. You can still continue."
+    },
+    {
+      "zh-CN": "冬天主页会下雪，雪会慢慢积起来，可以在设置里关掉。",
+      "en-US": "It snows on the home page in winter and the snow slowly piles up. You can turn it off in Settings."
+    },
+    {
+      "zh-CN": "修复部分电脑（例如一些企业版系统）的安装分区列表里没有 C 盘的问题；C 盘确实不能选时会写明原因。",
+      "en-US": "Fixed the C drive missing from the installation target list on some PCs, such as some Enterprise editions. If it really cannot be used, the list says why."
+    },
+    {
+      "zh-CN": "重装前的检查能认出企业版、教育版的“统一写入筛选器”。它开着时，重启会丢掉准备好的安装文件，现在会提前说明怎么关闭。",
+      "en-US": "The check before reinstalling recognizes the Unified Write Filter of Enterprise and Education editions. While it is on, a restart discards the prepared installation files; LetRecovery now explains how to turn it off first."
+    },
+    {
+      "zh-CN": "更新时可以保留自己改过的 PE 镜像，只换里面的 LetRecovery（实验性功能）。会先检查镜像怎么启动，支持 PECMD、批处理和 winpeshl.ini；更新前的镜像留一份备份。",
+      "en-US": "When updating, you can keep a PE image you modified and replace only the LetRecovery inside it (experimental). LetRecovery first checks how the image starts; PECMD, batch files and winpeshl.ini are supported. The previous image is kept as a backup."
+    },
+    {
+      "zh-CN": "打开工具箱里的工具更流畅：对话框加载时只重画变化的部分，不再反复读取系统文件判断 Windows 版本。",
+      "en-US": "Opening tools in the toolbox is smoother: a dialog that is loading only redraws the parts that change, and system files are no longer read again and again to check the Windows version."
+    },
+    {
+      "zh-CN": "Windows 10 和 11 上的标题栏加高。拖动、贴边和最大化按钮旁的贴靠布局照常可用。",
+      "en-US": "The title bar is taller on Windows 10 and 11. Dragging, snapping and the snap layouts next to the maximize button work as before."
+    },
+    {
+      "zh-CN": "公告内容再长、格式写得再乱，也能很快显示，不会让界面停住。",
+      "en-US": "Announcements open quickly and never stall the window, however long they are or however broken their formatting is."
+    },
+    {
+      "zh-CN": "安装位置是短文件名（如 C:\\Users\\ADMINI~1）或上级文件夹是联接时，安装程序更新和卸载后也不会留下旧文件夹。",
+      "en-US": "The installer leaves no old folders behind after an update or an uninstall, even when the install location uses a short file name (such as C:\\Users\\ADMINI~1) or its parent folder is a junction."
+    },
+    {
+      "zh-CN": "主页重新排过：只留问候、一条提示、常用按钮和一张电脑概况；去掉了功能搜索框。",
+      "en-US": "The home page is simpler: a greeting, one tip, the common buttons and a single overview card. The feature search box is gone."
+    },
+    {
+      "zh-CN": "冬天的雪下满整个主页，积在窗口底边和卡片上。可以用鼠标推雪、滚雪球，叠两三个就是雪人，叠多了或者用力砸会塌。设置里不再有下雪的开关。",
+      "en-US": "In winter, snow now falls across the whole home page and settles along the bottom of the window and on the card. Push it with the mouse, roll snowballs and stack two or three into a snowman; one too many, or a hard throw, knocks it down. The snow switch in Settings is gone."
+    },
+    {
+      "zh-CN": "一键分区的分区图改成一整条，涂蓝的部分是已用空间；格式化、调整大小、新建、改盘符、扩大 C 盘和重新划分磁盘都在对话框里一步步完成。",
+      "en-US": "The partition map is now one continuous bar, with used space in blue. Formatting, resizing, creating, changing drive letters, expanding drive C and repartitioning the disk are all done step by step in a dialog."
+    },
+    {
+      "zh-CN": "在线下载的软件显示各自的图标，没有图标的显示分类图标；系统镜像显示写着版本号的显示器。切换软件分类时有动画。",
+      "en-US": "Software in Online Download shows its own icon, or a category icon when there is none, and system images show a monitor with the version number. Switching software categories is animated."
+    },
+    {
+      "zh-CN": "选择系统镜像的输入框平时和普通输入框一样，点一下弹出找到的镜像，默认选中当前或第一个；自己输入的路径不会被替换。",
+      "en-US": "The system image box looks like an ordinary text box. Click it to see the images found, with the current or first one selected; a path you typed is never replaced."
+    },
+    {
+      "zh-CN": "标题栏的最小化、最大化和关闭按钮恢复成系统的大小和位置；在线下载的选项卡和页面标题改成与 Windows 11 一致的样式。",
+      "en-US": "The minimize, maximize and close buttons are back to the system size and position, and the Online Download tabs and page titles now match the Windows 11 style."
+    },
+    {
+      "zh-CN": "修正：Windows 7、8.1 和 PE 里，新界面有四十多个图标显示不出来。",
+      "en-US": "Fixed: more than forty icons in the new interface were blank on Windows 7, Windows 8.1 and in PE."
+    },
+    {
+      "zh-CN": "主页改了布局：左上角是问候语和这台电脑需要注意的情况，中间是大图案，下面是常用功能；不再单独显示提示条和电脑概况。",
+      "en-US": "The home page has a new layout: the greeting and anything that needs attention are at the top left, with a large picture in the middle and the common actions below it. Separate notices and the PC overview are gone."
+    },
+    {
+      "zh-CN": "主页的雪重做了：雪球来回滚会越滚越大，推雪、堆雪人和倒塌都更平稳；画面改成剪纸风格，雪不再积在卡片上。",
+      "en-US": "The snow on the home page was redone: snowballs keep growing as you roll them back and forth, and pushing snow, building and toppling snowmen all move smoothly. It now has a paper-cut look and no longer settles on the card."
+    },
+    {
+      "zh-CN": "选择系统镜像的输入框右侧改为展开按钮，点它可以打开或收起列表；下载位置和软件安装位置只显示路径。",
+      "en-US": "The button on the right of the system image box now opens and closes the list. The download and software locations show just the path."
+    },
+    {
+      "zh-CN": "在线下载里的系统镜像显示对应版本的 Windows 标志；页面标题的面包屑与 Windows 设置一致。",
+      "en-US": "System images in Online Download show the logo of their Windows version, and the breadcrumb in page titles matches Windows Settings."
+    },
+    {
+      "zh-CN": "新界面的文字统一改为书面语。",
+      "en-US": "The wording of the new interface is now consistently formal."
+    },
+    {
+      "zh-CN": "修复开启云母背景时，在线下载的选项卡、一键分区的分区图和下拉菜单底色不透明，与窗口背景不一致的问题。",
+      "en-US": "Fixed the Online Download tabs, the partition map and drop-down menus showing an opaque background that did not match the window when Mica is on."
+    },
+    {
+      "zh-CN": "修复切换系统深浅色模式时，窗口在后台可能停留在原来颜色的问题。",
+      "en-US": "Fixed a window in the background sometimes keeping its old colors after the system switches between light and dark mode."
+    },
+    {
+      "zh-CN": "在线下载里 Windows 11、Windows 10 镜像的图标改为内置，深色模式下为纯白色，不需要联网下载。",
+      "en-US": "The Windows 11 and Windows 10 icons in Online Download are now built in, pure white in dark mode, and no longer downloaded."
+    },
+    {
+      "zh-CN": "主页的雪：用指针推雪会在前面滚出雪球，越推越大；雪人被压垮时先变扁、裂开，再塌成一堆雪。",
+      "en-US": "Snow on the home page: pushing it with the pointer now rolls up a snowball that keeps growing, and an overloaded snowman flattens and cracks before slumping into a heap."
+    },
+    {
+      "zh-CN": "修复快速切换页面或连续点返回后，导航栏同时出现多条选中标记的问题。",
+      "en-US": "Fixed several selection markers staying in the navigation pane after switching pages quickly or going back repeatedly."
+    },
+    {
+      "zh-CN": "主页的雪：用指针来回推雪时始终是同一个雪球，越推越大。",
+      "en-US": "Snow on the home page: sweeping the pointer back and forth keeps rolling the same snowball, which grows as you go."
+    },
+    {
+      "zh-CN": "系统备份现在可以保存为 SWM 分卷和 Ghost 镜像。备份当前系统时需要使用新版 PE 镜像。",
+      "en-US": "System backups can now be saved as split SWM files or Ghost images. Backing up the current system in these formats needs the new PE image."
+    },
+    {
+      "zh-CN": "SWM 分卷大小默认改为 4000 MB，可以直接复制到 FAT32 格式的 U 盘。",
+      "en-US": "The default SWM split size is now 4000 MB, so the files fit on a FAT32 USB drive."
+    },
+    {
+      "zh-CN": "修复装了修改机器码（解码）的软件时，明明有空间却提示“空间不足”或找不到分区的问题。现在以资源管理器显示的容量为准；硬盘信息互相矛盾时会先问你要不要继续。",
+      "en-US": "Fixed “not enough space” or missing partitions on PCs with hardware-ID spoofing software even though there was plenty of room. The size shown in File Explorer is now used, and you are asked first when the disk information contradicts itself."
+    },
+    {
+      "zh-CN": "命令行可以备份为 SWM 和 Ghost 镜像了；扩大 C 盘加上 --allow-move 可以移动后面的分区。备份页的“生成自动化”也支持这两种格式。",
+      "en-US": "The command line can now back up to SWM and Ghost images, and expanding drive C can move the partitions behind it with --allow-move. Generating automation from the backup page supports both formats too."
+    },
+    {
+      "zh-CN": "更新了用户协议，写明不定制、不授权的功能，以及非营利组织可以申请免费定制。更新后首次启动会请你重新确认一次。",
+      "en-US": "The terms of use now list the features that are never customized or licensed, and say that nonprofit organizations can apply for free customization. You are asked to confirm the terms once after updating."
+    },
+    {
+      "zh-CN": "修复不重启、直接安装到另一个分区时，分区太小也会先被格式化的问题。现在放不下会提前停止，分区里的文件不会丢失。",
+      "en-US": "Fixed installing directly to another partition: a partition that was too small was formatted first and only then found to be too small. The installation now stops beforehand and the files on the partition are kept."
+    },
+    {
+      "zh-CN": "主页的雪更好玩，也不容易误触：鼠标路过不会再带出雪球，慢慢推或来回拨才会。整个雪人可以搬走；点一下它会挥手、换帽子；叠雪球时会显示落点，不用对准。",
+      "en-US": "The snow on the home page is more fun and harder to set off by accident: a passing pointer no longer rolls up snowballs, only a slow push or a back-and-forth stroke does. Whole snowmen can be carried, a click makes them wave and change hats, and stacking shows where the ball will land."
+    },
+    {
+      "zh-CN": "安装程序换成和 Windows“应用安装程序”一样简洁的界面，装好后自动启动 LetRecovery。更新时不再放回你删掉的桌面图标。",
+      "en-US": "The installer now looks as simple as the Windows App Installer and starts LetRecovery when it is ready. Updating no longer brings back a desktop icon you deleted."
+    },
+    {
+      "zh-CN": "系统安装的高级选项和在线下载的软件，都改用一排按钮切换分类，放不下时自动换行。",
+      "en-US": "Advanced options in System Installation and the apps in Online Download now switch categories with a row of buttons that wraps when space runs out."
+    },
+    {
+      "zh-CN": "创建双系统时，按所选分区的剩余空间给出新系统最多能有多大；空间不够会在开始前说明，不再准备几分钟后才报“写入 PE 安装配置失败”（issue #32）。",
+      "en-US": "When creating a dual boot, the size of the new system is now limited by the free space of the selected partition. If there is not enough room, you are told before anything starts instead of after several minutes with “Writing the PE installation configuration failed” (issue #32)."
+    },
+    {
+      "zh-CN": "修复自动错误报告有时被服务器拒收的问题。",
+      "en-US": "Fixed automatic error reports sometimes being rejected by the server."
+    },
+    {
+      "zh-CN": "主页跟着季节变：春天是草和花，夏天是水和小鸭子，秋天是落叶，冬天还是雪，都可以用鼠标玩。",
+      "en-US": "The home page now follows the seasons: grass and flowers in spring, water and a rubber duck in summer, fallen leaves in autumn, and snow in winter. You can play with all of them."
+    },
+    {
+      "zh-CN": "选择系统镜像时，会自动列出电脑里能安装的镜像，不用再一层层找文件夹。",
+      "en-US": "When you choose a system image, the images on your PC that can be installed are listed for you."
+    },
+    {
+      "zh-CN": "下载和安装软件时，右下角会列出每一项的进度。关掉主窗口后会继续在后台进行，全部完成后自动退出。",
+      "en-US": "While apps are downloading or installing, a list in the lower-right corner shows the progress of each one. It keeps going after you close the main window and quits when everything is done."
+    },
+    {
+      "zh-CN": "火绒等不支持静默安装的软件也能一键安装和预装了：自动打开它的安装窗口并替你点完；认不出下一步时会提示你接着操作。",
+      "en-US": "Apps that have no silent installation, such as Huorong, can now be installed with one click or preinstalled: LetRecovery opens their setup window and completes it for you, and asks you to take over if it cannot tell what comes next."
+    },
+    {
+      "zh-CN": "操作结果改用页面上方的信息栏显示，不再从右下角弹出。",
+      "en-US": "Results now appear in a bar at the top of the page instead of popping up in the lower-right corner."
+    },
+    {
+      "zh-CN": "首次进入新系统时，右下角列出每个预装软件装到了哪一步，需要你操作时会提示。",
+      "en-US": "The first time you sign in to the new system, a list in the lower-right corner shows how far each preinstalled app has got and tells you when one needs your attention."
+    },
+    {
+      "zh-CN": "公告里可以打分、投票和写意见。只有点了提交才会发送，内容只有你填的部分、软件版本和界面语言。",
+      "en-US": "Announcements can now ask for ratings, votes and comments. Nothing is sent until you select Submit, and only your answers, the app version and the display language are included."
+    },
+    {
+      "zh-CN": "预装软件下载后会核对 SHA-256，和原来的安装包不一致就不会安装。",
+      "en-US": "Preinstalled apps are checked against their SHA-256 after downloading and are not installed if they differ from the original."
+    },
+    {
+      "zh-CN": "安装程序会说明这次是安装、更新、覆盖安装还是换回旧版。覆盖安装会重新写入所有程序文件，设置和下载的文件都保留。",
+      "en-US": "Setup now says whether it is installing, updating, reinstalling or going back to an older version. Reinstalling rewrites every program file and keeps your settings and downloads."
+    },
+    {
+      "zh-CN": "修复系统缺少时区资料时，软件可能闪退的问题。",
+      "en-US": "Fixed a crash on PCs where the Windows time zone data is missing."
+    },
+    {
+      "zh-CN": "下载失败时会说明真正的原因：文件与官方提供的不一致、保存位置空间不足等，不再一律提示检查网络。",
+      "en-US": "When a download fails, the actual reason is now shown, such as a file that differs from the official one or not enough space, instead of always asking you to check the network."
+    },
+    {
+      "zh-CN": "修复电脑较慢时，已经可用的按钮可能一直显示为灰色的问题。",
+      "en-US": "Fixed buttons that could stay gray on slow PCs even though they were already available."
+    },
+    {
+      "zh-CN": "修复“移除 APPX”页面一直显示“正在检测 Windows 分区”的问题。",
+      "en-US": "Fixed the Remove APPX page staying on “Detecting Windows partitions”."
+    },
+    {
+      "zh-CN": "系统镜像的下拉列表打开后立即显示上次找到的镜像，不再等待所有磁盘；再次查找时只读取磁盘的变更记录。",
+      "en-US": "The system image list now opens with the images found last time instead of waiting for every disk, and later searches only read what has changed on each disk."
+    },
+    {
+      "zh-CN": "修复系统镜像的下拉列表第一次打开时只显示“…\\…”的问题；列表只显示文件位置，较长时省略中间部分。",
+      "en-US": "Fixed the system image list showing only “…\\…” when first opened. It now shows just the file location, shortened in the middle when long."
+    },
+    {
+      "zh-CN": "表格没有内容时显示图标、标题和说明；管理 BitLocker 在没有加密的分区时会直接说明。",
+      "en-US": "Empty tables now show an icon, a title and a short explanation. Manage BitLocker says so when no partition is encrypted."
+    },
+    {
+      "zh-CN": "修复部分对话框多出一根无法滚动的滚动条的问题；“复制”移到底部，与“关闭”并排。",
+      "en-US": "Fixed some dialogs showing a scroll bar that could not scroll. Copy is now at the bottom next to Close."
+    },
+    {
+      "zh-CN": "右下角的任务窗口更紧凑，未完成的任务数显示在圆点中。",
+      "en-US": "The task window at the bottom right is more compact and shows the number of unfinished tasks in a badge."
+    },
+    {
+      "zh-CN": "窗口标题不再显示雪花。",
+      "en-US": "The window title no longer shows a snowflake."
+    },
+    {
+      "zh-CN": "软件列表改为单独的页面：每个软件一张卡片，可以搜索和排序，从“更多”菜单卸载、修改或强制卸载，卸载后可以清理残留的文件和注册表项。",
+      "en-US": "The software list is now a full page with one card per program. Search and sort the list, and use the More menu to uninstall, modify or force uninstall. Leftover files and registry entries can be cleaned up afterwards."
+    },
+    {
+      "zh-CN": "内部测试版的“关于”页增加“界面调试”，可以用示例数据打开每一个界面。",
+      "en-US": "Internal test builds: added UI debugging to the About page, which opens every screen with sample data."
+    },
+    {
+      "zh-CN": "下载次数过多被服务器限制时，会直接说明并提示稍后再试，不再提示检查网络。",
+      "en-US": "When the server limits downloads, LetRecovery now says so and asks you to try again later instead of blaming the network."
+    },
+    {
+      "zh-CN": "修复备份时只要有一个文件损坏或被占用，整个备份就失败（错误码 47）。现在会跳过打不开的文件并继续，完成后说明少了几个，清单放在备份旁边（issue #33）。",
+      "en-US": "Fixed an entire backup failing with error 47 when a single file was damaged or in use. Files that cannot be opened are now skipped, and the result tells you how many are missing and where the list is (issue #33)."
+    },
+    {
+      "zh-CN": "备份失败时会写明是哪个文件打不开、系统给的原因，或者是备份位置无法写入。",
+      "en-US": "A failed backup now names the file that could not be opened and the reason, or says that the destination is not writable."
+    },
+    {
+      "zh-CN": "在线下载支持只认官网来源的厂商（如向日葵），不再下载到一个网页。",
+      "en-US": "Online downloads now support vendors that only serve installers to visitors from their own site, such as Sunlogin, instead of saving a web page."
+    },
+    {
+      "zh-CN": "LetRecovery 开着时也可以安装、更新和卸载：没有任务时询问后关闭它并继续，有任务时等它完成，不再直接提示失败。",
+      "en-US": "Setup now works while LetRecovery is open. If nothing is running, it asks and then closes LetRecovery for you; if a task is running, it waits for it to finish instead of failing."
+    },
+    {
+      "zh-CN": "LetRecovery 已经打开时再次运行，会把原来的窗口提到最前面，不需要再确认一次管理员权限。",
+      "en-US": "Starting LetRecovery while it is already open now brings the existing window to the front, without asking for administrator permission again."
+    },
+    {
+      "zh-CN": "在线下载会识别本机已经安装的软件：未安装时显示“安装”，有新版本时显示“升级”，已是最新时显示红色的“卸载”，并写明已安装的版本。",
+      "en-US": "Online downloads now recognise software that is already on this PC: Install when it is missing, Update when a newer version is available, and a red Uninstall when it is up to date, along with the installed version."
+    },
+    {
+      "zh-CN": "软件出错时不再突然消失：界面会自动恢复，或者提供“重试”。确实需要关闭时会说明情况，并可以重新打开；原因记录在日志文件夹中，方便反馈。",
+      "en-US": "LetRecovery no longer disappears when something goes wrong: the interface recovers by itself or offers Retry. If it has to close, it tells you, lets you reopen it, and keeps the reason in the log folder for feedback."
+    },
+    {
+      "zh-CN": "表格随窗口大小调整高度，移除 APPX、批量格式化等页面一次可以显示更多内容。",
+      "en-US": "Tables now grow with the window, so pages such as Remove APPX packages and Batch Format show more at once."
+    },
+    {
+      "zh-CN": "窗口缩小时，卡片自动减少每行的数量，文字和按钮不再重叠；较长的路径在文件夹之间换行，不再拆开文件名。",
+      "en-US": "Cards now reflow when the window gets smaller, so text and buttons no longer overlap. Long paths wrap between folders instead of splitting file names."
+    },
+    {
+      "zh-CN": "软件列表中的图标缩小，与文字更协调。",
+      "en-US": "Icons in the software list are smaller and better matched to the text."
+    },
+    {
+      "zh-CN": "输入使用密码、启动提示等小窗口的高度与内容一致，打开后可以直接输入，按回车键即可确定。",
+      "en-US": "Small windows such as the password prompt now fit their content. You can type right away and press Enter to confirm."
+    },
+    {
+      "zh-CN": "修复切换到小白模式后卡片错位，需要再点击一次才恢复的问题。",
+      "en-US": "Fixed misplaced cards after switching to Beginner mode, which only corrected themselves after another click."
+    },
+    {
+      "zh-CN": "修复首次使用时弹出的公告没有正文，点击“确定”后又弹出一次的问题。",
+      "en-US": "Fixed the announcement shown on first use having no text and appearing a second time after clicking OK."
+    },
+    {
+      "zh-CN": "Windows 7、8.1、10 和 PE 中的图标与 Windows 11 保持一致；修复“清理 C 盘”中部分图标不显示的问题。",
+      "en-US": "Icons on Windows 7, 8.1, 10 and in the PE environment now match Windows 11. Fixed some missing icons in Clean up drive C."
+    },
+    {
+      "zh-CN": "修复窗口很窄时，主页的季节动画可能导致软件退出的问题；窗口变窄后，雪人也会留在窗口内。",
+      "en-US": "Fixed the seasonal home page animation possibly closing the app in a very narrow window. Snowmen now stay inside the window when it shrinks."
+    },
+    {
+      "zh-CN": "PE 中启动失败的提示与其他窗口一致，并完整显示原因。",
+      "en-US": "The startup error in the PE environment now matches the other windows and shows the full reason."
+    },
+    {
+      "zh-CN": "修复使用其他语言时，启动提示、使用密码窗口和重启画面上的个别文字仍为中文的问题。",
+      "en-US": "Fixed some text in startup messages, the password window and the Windows restart screen staying in Chinese when another language was selected."
+    },
+    {
+      "zh-CN": "在系统询问管理员权限时选择“否”，现在会说明需要管理员权限以及如何重新打开，不再显示错误代码。",
+      "en-US": "Choosing No when Windows asks for administrator permission now explains why it is needed and how to try again, instead of showing an error code."
+    },
+    {
+      "zh-CN": "修复在设置中更改位置、在高级选项中选择文件时，界面可能变成空白的问题。",
+      "en-US": "Fixed the window possibly going blank while choosing a folder in Settings or a file in Advanced Options."
+    },
+    {
+      "zh-CN": "移动到回收站时，如果回收站放不下，会先询问是否永久删除。",
+      "en-US": "When something does not fit in the Recycle Bin, you are now asked before it is deleted permanently."
+    },
+    {
+      "zh-CN": "使用英语、日语、法语、德语时，下拉框、表格标题和步骤名称中的文字不再被截断。",
+      "en-US": "Text in drop-down lists, table headings and progress steps is no longer cut off in English, Japanese, French and German."
+    }
+  ]
 }

@@ -1,3 +1,4 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! Offline removal boundary for the Microsoft Defender Antivirus engine.
 //!
 //! This module deliberately does not touch the Windows Security UI package, Firewall,

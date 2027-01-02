@@ -1,3 +1,4 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! Runtime-selected Windows API compatibility shims.
 //!
 //! Newer Windows releases keep using their native per-monitor DPI and firmware APIs. Windows 7

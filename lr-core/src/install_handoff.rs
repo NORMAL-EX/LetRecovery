@@ -1,3 +1,4 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! Strict syntax gate for the normal-endpoint to WinPE installation handoff.
 
 use std::collections::HashSet;
@@ -374,6 +375,13 @@ fn field_rule(key: &str) -> Option<(&'static str, ValueKind)> {
         | "VolumeLabel"
         | "CustomUnattendFile"
         | "PreinstalledSoftwareConfig" => ("Advanced", ValueKind::Text),
+        // Optional static IPv4 settings of the current adapters (one JSON line). Only a PE WIM
+        // that declares `static-network-v1` receives it; both parsers skip a malformed value
+        // instead of failing the installation.
+        "StaticNetworkJson" => ("Advanced", ValueKind::Text),
+        // What the new system does after its first desktop appears. Only a PE WIM that declares
+        // `desktop-stage-v1` receives it.
+        "DesktopStage" => ("Advanced", ValueKind::Text),
         "Win7UefiPatch"
         | "Win7InjectUsb3Driver"
         | "Win7InjectNvmeDriver"
@@ -576,6 +584,29 @@ mod tests {
         validate_install_handoff_ini("[Install]\nVolumeIndex=1\nInstallReport=broken\n").unwrap();
         assert!(validate_install_handoff_ini(&format!("[Install]\n{line}\n{line}\n")).is_err());
         assert!(validate_install_handoff_ini(&format!("[Advanced]\n{line}\n")).is_err());
+    }
+
+    #[test]
+    fn static_network_settings_are_a_known_advanced_field() {
+        use crate::static_network::{
+            Ipv4Cidr, MacAddress, StaticIpv4Interface, StaticNetworkConfig,
+        };
+        let value = StaticNetworkConfig {
+            interfaces: vec![StaticIpv4Interface {
+                mac: MacAddress([0x00, 0x15, 0x5d, 0x02, 0x16, 0x00]),
+                addresses: vec![Ipv4Cidr::parse("192.168.110.10/24").unwrap()],
+                gateways: vec!["192.168.110.1".parse().unwrap()],
+                dns_servers: vec!["202.102.24.68".parse().unwrap()],
+            }],
+        }
+        .to_config_value()
+        .unwrap();
+        let line = format!("StaticNetworkJson={value}");
+        validate_install_handoff_ini(&format!("[Install]\nVolumeIndex=1\n[Advanced]\n{line}\n"))
+            .unwrap();
+        // The settings are optional; the parsers skip a malformed value instead of failing.
+        validate_install_handoff_ini("[Advanced]\nStaticNetworkJson=broken\n").unwrap();
+        assert!(validate_install_handoff_ini(&format!("[Advanced]\n{line}\n{line}\n")).is_err());
     }
 
     #[test]

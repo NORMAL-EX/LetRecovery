@@ -1,3 +1,4 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! Shared definitions for the optional WinPE network runtime ("接通 Wi-Fi PE").
 //!
 //! The normal endpoint captures the currently connected Wi-Fi profile, packages it into an

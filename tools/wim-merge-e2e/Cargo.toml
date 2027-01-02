@@ -1,0 +1,13 @@
+# LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
+[package]
+name = "wim-merge-e2e"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "lr-core::wim_merge 的端到端测试：用真正的 wimlib-imagex 生成 WIM，比对合并结果"
+
+[dependencies]
+libloading = "0.8"
+
+# 独立于根工作区（只在装了 wimlib 的 Linux 上运行，见 README.md）
+[workspace]

@@ -1,3 +1,4 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! 文件哈希（SHA-256 与兼容用 MD5）生成与校验（两端共享，纯逻辑）。
 //!
 //! 用于给 WIM/ESD/ISO/GHO 等镜像生成校验值、核对下载完整性，

@@ -1,3 +1,4 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! Shared Windows 11 shell defaults applied to an offline installation.
 //!
 //! The `ForceEffectMode` DWM value is intentionally isolated here because it is an undocumented

@@ -1,3 +1,4 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! Pre-format compatibility checks for PCA2011/PCA2023 UEFI boot files.
 //!
 //! The checks in this module are deliberately read-only. They inspect the
@@ -304,7 +305,7 @@ pub fn inspect_wim_boot_source_details(
     let temp_dir = ScopedTempDir::create_in(&std::env::temp_dir(), "LetRecovery-PcaPreflight")
         .map_err(|error| format!("create PCA preflight temporary directory failed: {error}"))?;
     let target = temp_dir.path().to_string_lossy();
-    manager.extract_paths(image, index, &target, &paths)?;
+    manager.extract_to_read(image, index, &target, &paths)?;
     drop(manager);
 
     let windows = temp_dir.path().join("Windows");

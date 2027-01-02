@@ -1,0 +1,50 @@
+# LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
+name: ⚖️ 侵权或假冒版本 (Infringement Report)
+description: 有人售卖 LetRecovery、改名售卖、放进付费内容，或发布带恶意软件的假冒版本
+title: "[侵权] 在哪里发现的"
+labels: ["infringement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        LetRecovery 一直免费，只在官网（letrecovery.net、letrecovery.cn）和 GitHub 发布。哪些做法属于侵权，见 [docs/COPYRIGHT.md](https://github.com/NORMAL-EX/LetRecovery/blob/main/docs/COPYRIGHT.md)。
+
+        ⚠️ 怀疑带有恶意软件时，不要上传文件，只写网址和 SHA-256。
+        🔒 截图里有订单号、手机号等个人信息时，先遮住再上传。
+
+  - type: dropdown
+    id: kind
+    attributes:
+      label: 类型
+      options:
+        - 售卖 LetRecovery
+        - 改名或修改后售卖
+        - 放进付费内容（会员、课程、付费群等）
+        - 带有恶意软件、广告或捆绑安装
+        - 冒充官方，或去掉了作者和许可证信息
+        - 加入了解码、KMS 盗版激活等功能
+        - 其他
+    validations:
+      required: true
+
+  - type: input
+    id: url
+    attributes:
+      label: 网址
+      placeholder: https://
+    validations:
+      required: true
+
+  - type: textarea
+    id: details
+    attributes:
+      label: 说明与截图
+      description: 价格、上传时间、和官方版本有什么不同。能写多少写多少。
+    validations:
+      required: true
+
+  - type: input
+    id: sha256
+    attributes:
+      label: 文件的 SHA-256（可选）
+      description: 可以用 LetRecovery 工具箱里的“文件哈希校验”计算

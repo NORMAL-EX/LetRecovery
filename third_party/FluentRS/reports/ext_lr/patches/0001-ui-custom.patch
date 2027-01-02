@@ -1,0 +1,118 @@
+--- a/crates/fluent/src/app/mod.rs	2026-12-11 16:48:52.000000000 +0000
++++ b/crates/fluent/src/app/mod.rs	2026-12-11 15:28:32.576165679 +0000
+@@ -26,6 +26,8 @@
+ pub mod misc;
+ pub mod compose;
+ pub mod headless;
++/// 自定义控件入口（`Ui::custom`）
++pub mod custom;
+ #[cfg(windows)]
+ pub mod win;
+ 
+--- /dev/null	2026-12-10 18:27:17.127189557 +0000
++++ b/crates/fluent/src/app/custom.rs	2026-12-11 15:28:32.532711294 +0000
+@@ -0,0 +1,23 @@
++//! 自定义控件入口（LetRecovery Next 提出，见 `reports/ext_lr/核心改动请求.md`）。
++//!
++//! 应用自己实现 [`crate::ext::Control`]，经 [`Ui::custom`] 放进页面：身份、排版、局部重绘、命中测试、
++//! 指针捕获、键盘焦点与内置控件完全相同。`input` 返回 true → 下一次构建 `clicked()` 为真；
++//! `take_changed` 返回 true → `changed()` 为真。
++use super::ui::{Resp, Ui};
++use crate::ext::Control;
++
++impl<'a> Ui<'a> {
++    /// 放一个自定义控件：首次构建时用 `make` 创建并保留在同一调用位置；`update` 每次构建都会调用，
++    /// 用来把应用状态写进控件（只改真正变了的字段，视觉指纹不变就不会重画）。
++    #[track_caller]
++    pub fn custom<T: Control + 'static>(
++        &mut self,
++        make: impl FnOnce() -> T,
++        update: impl FnOnce(&mut T),
++    ) -> Resp<'_, 'a, T> {
++        let id = self.next_id();
++        let (w, ev, _) = self.widget(id, make);
++        update(w);
++        Resp::new(self, id, ev)
++    }
++}
+--- a/crates/fluent/src/nav.rs	2026-12-11 19:38:04.000000000 +0000
++++ b/crates/fluent/src/nav.rs	2026-12-11 17:21:11.572322230 +0000
+@@ -77,6 +77,9 @@
+ #[derive(Clone, Copy, Debug)]
+ pub struct PaneVis { pub col: f32, pub clip: f32, pub pane_dx: f32, pub content_dx: f32, pub list_full: bool, pub overlay: bool, pub visible: bool }
+ 
++/// 页面内容的左内边距（与 app/root.rs 的页面容器一致）
++pub const PAGE_PAD_LEFT: f32 = 36.0;
++
+ pub struct NavView {
+     pub items: Vec<NavItem>, pub footer: Vec<NavItem>, pub selected: usize, pub header: String,
+     /// 菜单项 / 页脚项各自所在 ScrollViewer 的视口（MenuItemsScrollViewer / FooterItemsScrollViewer，NavigationView.xaml:363、380）
+@@ -242,7 +245,9 @@
+         let (fs, fw) = self.header_font(cx);
+         let (_, _, lh) = cx.fonts.line(fs, fw);
+         let h = res_num(cx, "PaneToggleButtonHeight").max(lr_ceil(lh, s));
+-        let x = cr.x + bt[0] + self.content_left_padding(cx) + m[0];
++        // LetRecovery 临时改动：展开 / 紧凑模式下页眉与页面内容左对齐（页面左内边距 36，见 app/root.rs），
++        // 最小模式仍让出窗格按钮的位置。已写进 reports/ext_lr/核心改动请求.md。
++        let x = if self.minimal() { cr.x + bt[0] + self.content_left_padding(cx) + m[0] } else { cr.x + bt[0] + PAGE_PAD_LEFT };
+         Rect::new(lr(x, s), lr(cr.y + bt[1] + m[1], s), (cr.right() - x - m[2]).max(0.0), h)
+     }
+     /// 页面（ContentPresenter，第 2 行）左上角
+--- a/crates/fluent/src/app/root.rs	2026-12-11 19:59:56.000000000 +0000
++++ b/crates/fluent/src/app/root.rs	2026-12-11 17:21:11.572980210 +0000
+@@ -184,7 +184,8 @@
+         {
+             let mut mk = || -> Box<dyn Control> { Box::new(Panel::new(Deco::None)) };
+             let (n, _) = self.core.ensure(root, root, &mut mk, &|c| c.as_any().is::<Panel>());
+-            let pad = if self.nav.is_some() { [36.0, 4.0, 36.0, 36.0] } else { [24.0, 20.0, 24.0, 24.0] };
++            // LetRecovery 临时改动：页眉与内容之间留出 24（原为 4），左边距与页眉对齐（crate::nav::PAGE_PAD_LEFT）
++            let pad = if self.nav.is_some() { [crate::nav::PAGE_PAD_LEFT, 24.0, 36.0, 36.0] } else { [24.0, 20.0, 24.0, 24.0] };
+             let c = Cont { kind: Kind::Column, gap: 12.0, row_gap: 12.0, pad, align: Align::Start, justify: Align::Start };
+             if n.cont.as_ref() != Some(&c) { n.cont = Some(c); }
+             n.lp = Lp { fill: true, ..Lp::default() };
+--- a/crates/fluent/src/text.rs	2026-12-11 19:41:14.000000000 +0000
++++ b/crates/fluent/src/text.rs	2026-12-11 18:04:07.654788509 +0000
+@@ -29,7 +29,8 @@
+ type Alpha = Option<(i32, i32, u32, u32, Vec<u8>)>;
+ pub struct Fonts { pub faces: Vec<FontFace>, pub ui: [usize; 2],
+     /// 按家族名取的字体（演示页的 FontFamily，见 Fonts::family）
+-    pub families: Vec<(&'static str, usize)>, pub cjk: Option<usize>, pub sym: Option<usize>, pub mdl2: Option<usize>, pub emoji: Option<usize>, pub summary: String, dw: Option<Dw>, cache: RefCell<FxMap<(usize, u16, u32), Option<Path>>>, acache: RefCell<FxMap<(usize, u16, u32, u8), Alpha>>,
++    pub families: Vec<(&'static str, usize)>, pub cjk: Option<usize>, /// 雅黑之后的后备字体（韩文、日文、繁体中文）
++    pub extra: Vec<usize>, pub sym: Option<usize>, pub mdl2: Option<usize>, pub emoji: Option<usize>, pub summary: String, dw: Option<Dw>, cache: RefCell<FxMap<(usize, u16, u32), Option<Path>>>, acache: RefCell<FxMap<(usize, u16, u32, u8), Alpha>>,
+     /// 排版缓存：(文字, 字号, 字重) → 塑形结果（测量每帧都会调用，缓存后近乎零开销）
+     scache: RefCell<FxMap<u64, (String, f32, u16, Shaped)>>,
+     /// 彩色字形缓存：(字体, 字形, 字号×64, 前景色) → 光栅结果
+@@ -103,6 +104,16 @@
+             }
+         }
+         notes.push(format!("CJK={}", cjk.map(|i| faces[i].label.clone()).unwrap_or_else(|| "none".into())));
++        // LetRecovery 临时改动：雅黑不含韩文，日文假名字形也不理想。按顺序补充系统自带的韩文、日文、繁体中文字体作后备
++        //（只读取存在的文件）。已写进 reports/ext_lr/核心改动请求.md。
++        let mut extra = Vec::new();
++        for (file, label) in [("malgun.ttf", "Malgun Gothic"), ("YuGothM.ttc", "Yu Gothic UI"), ("meiryo.ttc", "Meiryo UI"), ("msgothic.ttc", "MS UI Gothic"), ("msjh.ttc", "Microsoft JhengHei UI"), ("gulim.ttc", "Gulim")] {
++            if let Some(d) = read(file) {
++                let n = ttf_parser::fonts_in_collection(d).unwrap_or(1);
++                let pick = (0..n).find(|&i| ttf_parser::Face::parse(d, i).ok().and_then(|f| family(&f)).map(|s| s == label).unwrap_or(false)).unwrap_or(0);
++                if let Some(f) = make(d, pick, None, label) { extra.push(faces.len()); faces.push(f); notes.push(format!("Fallback={label}")); }
++            }
++        }
+         let mut sym = None;
+         if let Some(d) = read("SegoeIcons.ttf") { if let Some(f) = make(d, 0, None, "Segoe Fluent Icons") { sym = Some(faces.len()); faces.push(f); } }
+         notes.push(if sym.is_some() { "Icons=Segoe Fluent Icons (system)".into() } else { "Icons=Fluent UI System Icons (bundled vectors, MIT)".into() });
+@@ -135,7 +146,7 @@
+             }
+         }
+         notes.push(if dw_used > 0 { format!("Raster=DirectWrite({dw_used} faces)") } else { "Raster=tiny-skia".to_string() });
+-        Fonts { faces, ui, families, cjk, sym, mdl2, emoji, summary: notes.join(" · "), dw, cache: RefCell::new(FxMap::default()), acache: RefCell::new(FxMap::default()), ccache: RefCell::new(FxMap::default()), scache: RefCell::new(FxMap::default()) }
++        Fonts { faces, ui, families, cjk, extra, sym, mdl2, emoji, summary: notes.join(" · "), dw, cache: RefCell::new(FxMap::default()), acache: RefCell::new(FxMap::default()), ccache: RefCell::new(FxMap::default()), scache: RefCell::new(FxMap::default()) }
+     }
+     /// 按家族名取已加载的字体下标
+     pub fn family(&self, name: &str) -> Option<usize> { self.families.iter().find(|f| f.0.eq_ignore_ascii_case(name)).map(|f| f.1) }
+@@ -153,6 +164,7 @@
+         if let Some(e) = self.emoji { if emoji_presentation(ch) && self.has(e, ch) { return e; } }
+         if self.has(p, ch) { return p; }
+         if let Some(c) = self.cjk { if self.has(c, ch) { return c; } }
++        for &x in &self.extra { if self.has(x, ch) { return x; } }
+         if let Some(e) = self.emoji { if self.has(e, ch) { return e; } }
+         p
+     }

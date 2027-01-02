@@ -1,0 +1,51 @@
+# LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
+[package]
+name = "letrecovery-next-ui"
+version = "1.0.0"
+edition = "2021"
+rust-version.workspace = true
+license-file.workspace = true
+repository.workspace = true
+authors = ["NORMAL-EX"]
+publish = false
+description = "LetRecovery (Next) 界面：基于 FluentRS 的正常端新界面"
+
+[lib]
+name = "next_ui"
+path = "src/lib.rs"
+
+[dependencies]
+# 公告里的脚本语言，不依赖别的库
+letscript = { path = "../letscript" }
+# 界面库（独立维护，路径依赖；改动请求见 docs/NEXT_UI.md）
+fluent = { path = "../third_party/FluentRS/crates/fluent" }
+# 与 FluentRS 同一版本的 tiny-skia：emoji 位图直接画进 FluentRS 的画布；png-format 用来解码在线目录里的软件图标
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd", "png-format"] }
+# 运行时渲染内嵌的 Fluent Emoji SVG（不启用文字、系统字体与位图解码）
+resvg = { version = "0.50", default-features = false }
+# 只开 svgz：emoji 以 gzip 压缩的 SVG 内嵌
+usvg = { version = "0.50", default-features = false, features = ["svgz"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
+# 核对构建时取来的图标（build.rs）
+sha2 = "0.10"
+
+[dev-dependencies]
+serde_json = "1"
+
+[[example]]
+name = "preview"
+path = "examples/preview.rs"

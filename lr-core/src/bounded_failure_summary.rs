@@ -1,3 +1,4 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! Bounded, single-line summaries for collections of diagnostic failures.
 //!
 //! This module deliberately does not decide whether an operation succeeds or fails. It only

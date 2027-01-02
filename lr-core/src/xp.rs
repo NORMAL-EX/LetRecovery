@@ -1,3 +1,4 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! Windows XP / 2003 x64 的 GPT+UEFI 部署支持（两端共享）。
 //!
 //! 背景：原版 XP/2003 既不支持 UEFI 引导，也没有 NVMe/通用 AHCI/USB3 驱动。

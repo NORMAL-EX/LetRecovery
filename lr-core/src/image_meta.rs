@@ -1,3 +1,4 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! 镜像元数据类型与 WIM XML 解析（两端共享）。
 //!
 //! 从原 `core/wimgapi.rs` 抽取的纯逻辑部分（不依赖任何 DLL），用于解析

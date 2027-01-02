@@ -1,3 +1,4 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! PE 环境通过经过权限与返回值核对的 Win32 shutdown API 请求真实系统重启。
 
 /// 请求本机立即重启。WinPE 没有需要保护的交互式用户文档，因此使用明确的自动化

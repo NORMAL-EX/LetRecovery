@@ -1,0 +1,2 @@
+# 本目录是另一个项目（FluentRS）的源码副本，保持原样以便直接替换升级；cargo fmt --all 不要改动它。
+disable_all_formatting = true

@@ -1,3 +1,4 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! Supported offline removal for a deliberately narrow set of provisioned AppX packages.
 //!
 //! Package names always come from a fresh DISM inventory. A package is eligible only when the
@@ -5,16 +6,14 @@
 //! identity name. On a Windows 7 host, where those Windows 8 package-identity exports do not
 //! exist, a strict parser for Microsoft's documented package-full-name shape derives the same
 //! name and family; malformed or non-canonical inventory remains fail-closed. The first-boot
-//! retry uses exact PowerShell AppX objects and narrow retirement markers, never wildcard package
-//! or WindowsApps-directory deletion.
+//! retry (`online_tasks`) uses the Windows PackageManager with exact package families and narrow
+//! retirement markers, never wildcard package or WindowsApps-directory deletion.
 
 use crate::command::{CommandExecutor, CommandOutcome, CommandRequest, SystemCommandExecutor};
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use anyhow::{Context, Result as AnyResult};
-
-pub const CURATED_ONLINE_SCRIPT_FILE_NAME: &str = "remove-curated-appx.ps1";
+use anyhow::Result as AnyResult;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CuratedAppxIdentity {
@@ -106,245 +105,21 @@ pub const CURATED_PREINSTALLED_APPX: &[CuratedAppxIdentity] = &[
     },
 ];
 
-const CURATED_ONLINE_REMOVAL_SCRIPT: &str = r#"[CmdletBinding()]
-param(
-  [switch]$LetRecoveryWorker
-)
-$ErrorActionPreference = 'Stop'
-if (-not $LetRecoveryWorker) {
-  # Windows Setup waits for RunSynchronous commands without any timeout. AppX servicing on a new
-  # or damaged image can block indefinitely and would leave Setup on its wait screen forever.
-  # Run the real work in a bounded child PowerShell and always let Windows Setup continue.
-  try {
-    $workerPowerShell = [System.IO.Path]::Combine($env:SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
-    $worker = Start-Process -FilePath $workerPowerShell -ArgumentList @('-NoP', '-NonI', '-ExecutionPolicy', 'Bypass', '-File', ('"{0}"' -f $PSCommandPath), '-LetRecoveryWorker') -WindowStyle Hidden -PassThru
-    try { $null = $worker.Handle } catch {}
-    if (-not $worker.WaitForExit(900000)) {
-      try { $worker.Kill() } catch {}
-      [Console]::Error.WriteLine('LETRECOVERY_APPX_WARNING bounded_worker_timeout_ms=900000')
-    }
-  } catch {
-    try { [Console]::Error.WriteLine(('LETRECOVERY_APPX_WARNING bounded_worker_failed:0x{0:X8}' -f $_.Exception.HResult)) } catch {}
-  }
-  exit 0
-}
-$allowed = @(
-  @{ Name='Clipchamp.Clipchamp'; Family='Clipchamp.Clipchamp_yxz26nhyzhsrt' },
-  @{ Name='Microsoft.BingNews'; Family='Microsoft.BingNews_8wekyb3d8bbwe' },
-  @{ Name='Microsoft.BingWeather'; Family='Microsoft.BingWeather_8wekyb3d8bbwe' },
-  @{ Name='Microsoft.Getstarted'; Family='Microsoft.Getstarted_8wekyb3d8bbwe' },
-  @{ Name='Microsoft.MicrosoftOfficeHub'; Family='Microsoft.MicrosoftOfficeHub_8wekyb3d8bbwe' },
-  @{ Name='Microsoft.MicrosoftPCManager'; Family='Microsoft.MicrosoftPCManager_8wekyb3d8bbwe' },
-  @{ Name='Microsoft.MicrosoftSolitaireCollection'; Family='Microsoft.MicrosoftSolitaireCollection_8wekyb3d8bbwe' },
-  @{ Name='Microsoft.MicrosoftStickyNotes'; Family='Microsoft.MicrosoftStickyNotes_8wekyb3d8bbwe' },
-  @{ Name='Microsoft.Todos'; Family='Microsoft.Todos_8wekyb3d8bbwe' },
-  @{ Name='Microsoft.WindowsAlarms'; Family='Microsoft.WindowsAlarms_8wekyb3d8bbwe' },
-  @{ Name='Microsoft.WindowsSoundRecorder'; Family='Microsoft.WindowsSoundRecorder_8wekyb3d8bbwe' },
-  @{ Name='Microsoft.YourPhone'; Family='Microsoft.YourPhone_8wekyb3d8bbwe' },
-  @{ Name='MicrosoftCorporationII.MicrosoftFamily'; Family='MicrosoftCorporationII.MicrosoftFamily_8wekyb3d8bbwe' },
-  @{ Name='MicrosoftCorporationII.QuickAssist'; Family='MicrosoftCorporationII.QuickAssist_8wekyb3d8bbwe' },
-  @{ Name='MicrosoftTeams'; Family='MicrosoftTeams_8wekyb3d8bbwe' },
-  @{ Name='MSTeams'; Family='MSTeams_8wekyb3d8bbwe' }
-)
-$failures = [System.Collections.Generic.List[string]]::new()
-$diagnostics = [System.Collections.Generic.List[string]]::new()
-$logDirectory = [System.IO.Path]::Combine($env:ProgramData, 'LetRecovery', 'Logs')
-
-function Test-LetRecoveryAppxToken([string]$value) {
-  return (-not [string]::IsNullOrWhiteSpace($value)) -and
-    $value.Length -le 512 -and
-    $value -match '\A[A-Za-z0-9._~-]+\z'
-}
-
-function Import-LetRecoveryAppxRetirementMarkers([string]$family, [object[]]$packages) {
-  if (-not (Test-LetRecoveryAppxToken $family)) { throw ('unsafe package family name: {0}' -f $family) }
-  [void][System.IO.Directory]::CreateDirectory($logDirectory)
-  $directoryInfo = Get-Item -LiteralPath $logDirectory -Force -ErrorAction Stop
-  if (-not $directoryInfo.PSIsContainer -or (($directoryInfo.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)) {
-    throw 'retirement marker directory is not a regular directory'
-  }
-  $keys = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-  [void]$keys.Add(('HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Appx\AppxAllUserStore\Deprovisioned\{0}' -f $family))
-  foreach ($package in $packages) {
-    $fullName = [string]$package.PackageFullName
-    if ([string]::IsNullOrWhiteSpace($fullName)) { $fullName = [string]$package.PackageName }
-    if (-not (Test-LetRecoveryAppxToken $fullName)) { throw ('unsafe package full name: {0}' -f $fullName) }
-    $sids = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-    [void]$sids.Add('S-1-5-18')
-    foreach ($user in @($package.PackageUserInformation)) {
-      $sid = [string]$user.UserSecurityId
-      if ($sid -match '\AS-\d+(?:-\d+)+\z') { [void]$sids.Add($sid) }
-    }
-    foreach ($sid in $sids) {
-      [void]$keys.Add(('HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Appx\AppxAllUserStore\EndOfLife\{0}\{1}' -f $sid, $fullName))
-    }
-  }
-  $regPath = [System.IO.Path]::Combine($logDirectory, ('CuratedAppx-retirement-{0}.reg' -f ([Guid]::NewGuid().ToString('N'))))
-  $lines = [System.Collections.Generic.List[string]]::new()
-  $lines.Add('Windows Registry Editor Version 5.00')
-  $lines.Add('')
-  foreach ($key in @($keys)) { $lines.Add(('[' + $key + ']')); $lines.Add('') }
-  try {
-    [System.IO.File]::WriteAllLines($regPath, $lines, [System.Text.UnicodeEncoding]::new($false, $true))
-    $regInfo = Get-Item -LiteralPath $regPath -Force -ErrorAction Stop
-    if (-not ($regInfo -is [System.IO.FileInfo]) -or
-        (($regInfo.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) -or
-        $regInfo.Length -le 40 -or $regInfo.Length -gt 524288) {
-      throw 'retirement marker file failed regular-file validation'
-    }
-    $regExe = [System.IO.Path]::Combine($env:SystemRoot, 'System32', 'reg.exe')
-    & $regExe import $regPath | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw ('reg.exe import failed with exit code {0}' -f $LASTEXITCODE) }
-  } finally {
-    if ([System.IO.File]::Exists($regPath)) { [System.IO.File]::Delete($regPath) }
-  }
-}
-
-Write-Host '[LetRecovery] Preinstalled app cleanup: removing exact provisioned identities...'
-try {
-  $provisioned = @(Get-AppxProvisionedPackage -Online -ErrorAction Stop)
-  $registered = @(Get-AppxPackage -AllUsers -ErrorAction Stop)
-  foreach ($identity in $allowed) {
-    $retirementPackages = [System.Collections.Generic.List[object]]::new()
-    foreach ($package in $provisioned) {
-      if ([string]::Equals([string]$package.DisplayName, [string]$identity.Name, [System.StringComparison]::Ordinal)) { $retirementPackages.Add($package) }
-    }
-    foreach ($package in $registered) {
-      if ([string]::Equals([string]$package.PackageFamilyName, [string]$identity.Family, [System.StringComparison]::OrdinalIgnoreCase)) { $retirementPackages.Add($package) }
-    }
-    if ($retirementPackages.Count -gt 0) {
-      try { Import-LetRecoveryAppxRetirementMarkers $identity.Family @($retirementPackages) }
-      catch { $diagnostics.Add(('markers:{0}:0x{1:X8}' -f $identity.Family, $_.Exception.HResult)) }
-      try { Set-NonRemovableAppsPolicy -Online -PackageFamilyName $identity.Family -NonRemovable 0 -ErrorAction Stop | Out-Null }
-      catch { $diagnostics.Add(('policy:{0}:0x{1:X8}' -f $identity.Family, $_.Exception.HResult)) }
-    }
-    foreach ($package in $provisioned) {
-      if ([string]::Equals([string]$package.DisplayName, [string]$identity.Name, [System.StringComparison]::Ordinal)) {
-        try { Remove-AppxProvisionedPackage -Online -PackageName ([string]$package.PackageName) -ErrorAction Stop | Out-Null }
-        catch { $diagnostics.Add(('deprovision:{0}:0x{1:X8}' -f $identity.Family, $_.Exception.HResult)) }
-      }
-    }
-  }
-  Write-Host '[LetRecovery] Preinstalled app cleanup: removing all-user registrations...'
-  foreach ($identity in $allowed) {
-    foreach ($package in $registered) {
-      if ([string]::Equals([string]$package.PackageFamilyName, [string]$identity.Family, [System.StringComparison]::OrdinalIgnoreCase)) {
-        try { Remove-AppxPackage -Package ([string]$package.PackageFullName) -AllUsers -Confirm:$false -ErrorAction Stop }
-        catch { $diagnostics.Add(('remove:{0}:0x{1:X8}' -f $identity.Family, $_.Exception.HResult)) }
-      }
-    }
-  }
-  Write-Host '[LetRecovery] Preinstalled app cleanup: verifying final provisioning and all-user state...'
-  $finalProvisioned = @(Get-AppxProvisionedPackage -Online -ErrorAction Stop)
-  $finalRegistered = @(Get-AppxPackage -AllUsers -ErrorAction Stop)
-  foreach ($identity in $allowed) {
-    foreach ($package in $finalProvisioned) {
-      if ([string]::Equals([string]$package.DisplayName, [string]$identity.Name, [System.StringComparison]::Ordinal)) {
-        $failures.Add(('provisioned_still_present:{0}' -f $identity.Family))
-      }
-    }
-    foreach ($package in $finalRegistered) {
-      if ([string]::Equals([string]$package.PackageFamilyName, [string]$identity.Family, [System.StringComparison]::OrdinalIgnoreCase)) {
-        $failures.Add(('registered_still_present:{0}' -f $identity.Family))
-      }
-    }
-  }
-} catch {
-  $failures.Add(('inventory_failed:0x{0:X8}' -f $_.Exception.HResult))
-}
-$failures = @($failures | Sort-Object -Unique)
-$diagnostics = @($diagnostics | Sort-Object -Unique)
-foreach ($diagnostic in $diagnostics) { Write-Host ('[LetRecovery] Preinstalled app cleanup diagnostic: {0}' -f $diagnostic) }
-if ($failures.Count -ne 0) {
-  foreach ($failure in $failures) { [Console]::Error.WriteLine(('LETRECOVERY_APPX_WARNING {0}' -f $failure)) }
-} else {
-  Write-Host '[LetRecovery] Preinstalled app cleanup: completed and verified.'
-}
-exit 0
-"#;
-
-pub fn curated_online_script_path(target_partition: &str) -> AnyResult<PathBuf> {
-    let root = normalized_script_target_root(target_partition)?;
-    Ok(root
-        .join("LetRecovery_Scripts")
-        .join(CURATED_ONLINE_SCRIPT_FILE_NAME))
-}
-
-pub fn stage_curated_online_removal_script(target_partition: &str) -> AnyResult<PathBuf> {
-    let target = curated_online_script_path(target_partition)?;
-    let directory = target
-        .parent()
-        .context("curated AppX script has no parent")?;
-    std::fs::create_dir_all(directory)?;
-    reject_script_reparse_or_non_directory(directory)?;
-    let temporary = crate::scoped_temp_file::ScopedTempFile::create_in(
-        directory,
-        "lr-curated-appx",
-        "ps1",
-        CURATED_ONLINE_REMOVAL_SCRIPT.as_bytes(),
-    )?;
-    temporary.persist_replace(&target)?;
-    if !curated_online_script_is_staged(target_partition)? {
-        anyhow::bail!("published curated AppX online script readback mismatch");
-    }
-    Ok(target)
-}
-
-pub fn curated_online_script_is_staged(target_partition: &str) -> AnyResult<bool> {
-    let path = curated_online_script_path(target_partition)?;
-    let metadata = match std::fs::symlink_metadata(&path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(error.into()),
-    };
-    if !metadata.is_file() || script_metadata_is_reparse_point(&metadata) {
-        anyhow::bail!("curated AppX online script is not a regular file");
-    }
-    Ok(std::fs::read(path)? == CURATED_ONLINE_REMOVAL_SCRIPT.as_bytes())
+/// 安排新系统第一次启动时再移除一次；返回执行它的辅助程序
+pub fn stage_curated_online_removal(target_partition: &str) -> AnyResult<PathBuf> {
+    crate::online_tasks::request(
+        target_partition,
+        crate::online_tasks::OnlineTask::PreinstalledApps,
+    )
 }
 
 pub fn render_curated_specialize_command(order: u32) -> AnyResult<String> {
-    let path = format!(
-        r#"powershell.exe -NoP -NonI -W Hidden -EP Bypass -File "%SystemDrive%\LetRecovery_Scripts\{CURATED_ONLINE_SCRIPT_FILE_NAME}""#
-    );
+    let path = crate::online_tasks::command_line(crate::online_tasks::OnlineTask::PreinstalledApps);
     crate::unattend_command::render_specialize_run_synchronous_command(
         order,
         &path,
         "Remove preinstalled applications",
     )
-}
-
-fn normalized_script_target_root(target_partition: &str) -> AnyResult<PathBuf> {
-    let value = target_partition.trim().trim_end_matches(['\\', '/']);
-    let bytes = value.as_bytes();
-    if bytes.len() != 2 || !bytes[0].is_ascii_alphabetic() || bytes[1] != b':' {
-        anyhow::bail!("target partition must be a drive letter");
-    }
-    let root = PathBuf::from(format!("{}\\", value.to_ascii_uppercase()));
-    if !root.join("Windows\\System32\\config\\SOFTWARE").is_file() {
-        anyhow::bail!("target does not contain a complete offline SOFTWARE hive");
-    }
-    Ok(root)
-}
-
-fn reject_script_reparse_or_non_directory(path: &Path) -> AnyResult<()> {
-    let metadata = std::fs::symlink_metadata(path)?;
-    if !metadata.is_dir() || script_metadata_is_reparse_point(&metadata) {
-        anyhow::bail!("curated AppX script directory is not a regular directory");
-    }
-    Ok(())
-}
-
-fn script_metadata_is_reparse_point(metadata: &std::fs::Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        metadata.file_attributes() & 0x0000_0400 != 0
-    }
-    #[cfg(not(windows))]
-    {
-        metadata.file_type().is_symlink()
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1244,27 +1019,6 @@ mod tests {
                 "Microsoft.OneDriveSync" | "Microsoft.OutlookForWindows"
             )
         }));
-    }
-
-    #[test]
-    fn online_cleanup_uses_exact_identities_and_final_fresh_state() {
-        assert!(!CURATED_ONLINE_REMOVAL_SCRIPT.contains(" -like "));
-        assert!(!CURATED_ONLINE_REMOVAL_SCRIPT.contains("Remove-Item"));
-        assert!(!CURATED_ONLINE_REMOVAL_SCRIPT.contains("WindowsApps"));
-        assert!(CURATED_ONLINE_REMOVAL_SCRIPT.contains("Remove-AppxPackage -Package"));
-        assert!(CURATED_ONLINE_REMOVAL_SCRIPT.contains("Remove-AppxProvisionedPackage"));
-        assert!(CURATED_ONLINE_REMOVAL_SCRIPT.contains("registered_still_present"));
-        assert!(CURATED_ONLINE_REMOVAL_SCRIPT.contains("provisioned_still_present"));
-        assert!(CURATED_ONLINE_REMOVAL_SCRIPT.contains("AppxAllUserStore\\Deprovisioned"));
-        assert!(CURATED_ONLINE_REMOVAL_SCRIPT.contains("AppxAllUserStore\\EndOfLife"));
-        assert!(CURATED_ONLINE_REMOVAL_SCRIPT.contains("LETRECOVERY_APPX_WARNING"));
-        assert!(!CURATED_ONLINE_REMOVAL_SCRIPT.contains("exit 3"));
-        assert!(CURATED_ONLINE_REMOVAL_SCRIPT.ends_with("exit 0\n"));
-        assert!(!CURATED_ONLINE_REMOVAL_SCRIPT.contains("Microsoft.OneDriveSync"));
-        assert!(!CURATED_ONLINE_REMOVAL_SCRIPT.contains("Microsoft.OutlookForWindows"));
-        let command = render_curated_specialize_command(6).unwrap();
-        assert!(!command.contains("<WillReboot>"));
-        assert!(command.contains("-W Hidden"));
     }
 
     #[test]

@@ -1,0 +1,246 @@
+diff --git a/crates/fluent/src/app/root.rs b/crates/fluent/src/app/root.rs
+index fd78bcc..36d8fe6 100644
+--- a/crates/fluent/src/app/root.rs
++++ b/crates/fluent/src/app/root.rs
+@@ -145,6 +145,8 @@ pub struct Root {
+     page_back: Option<bool>,
+     /// 页面接管返回时用户点了返回：下一次构建交给 ui.page_back
+     back_pending: bool,
++    /// 导航被锁住（ui.set_nav_locked）
++    nav_locked: bool,
+     /// 隐藏的页面（ui.set_hidden_pages）
+     hidden: Vec<usize>,
+     /// 当前页的页眉面包屑（ui.page_breadcrumb；每次构建重设）与待交给页面的点击
+@@ -174,7 +176,7 @@ impl Root {
+             hover: None, capture: None, focus: None, kbd: false, nav_cap: false, bar_cap: false, pops: FxMap::default(), shadows: FxMap::default(), shadow_next: 1, shadow_scale: 0.0,
+             tip: Tip { node: None, since: 0.0, text: String::new(), anchor: Rect::default(), at: (0.0, 0.0), shown: None, hide: None, cv: None, key: 0, panel: Rect::default(), touch: false },
+             dlg: None, ctx: None, ctx_diag: String::new(), sub_lids: FxMap::default(), dlg_result: None, toasts: Vec::new(), touch: Touch::default(), host: Host::none(), refresh_at: None, proxy: None, prev_draws: Vec::new(),
+-            mouse: (-1.0, -1.0), cursor: 0, quit: false, new_title: None, closable: true, new_size: None, title_ovr: None, kids: Default::default(), is_kid: false, visible: true, last_dark: false, anim_tail: false, history: Vec::new(), page_back: None, back_pending: false, hidden: Vec::new(), crumbs: Vec::new(), crumb_pending: None, inert_ids: FxMap::default(), stats: Stats::default(),
++            mouse: (-1.0, -1.0), cursor: 0, quit: false, new_title: None, closable: true, new_size: None, title_ovr: None, kids: Default::default(), is_kid: false, visible: true, last_dark: false, anim_tail: false, history: Vec::new(), page_back: None, back_pending: false, hidden: Vec::new(), nav_locked: false, crumbs: Vec::new(), crumb_pending: None, inert_ids: FxMap::default(), stats: Stats::default(),
+         }
+     }
+     fn make_nav(pages: &[PageDef], footer: &[PageDef]) -> NavView {
+@@ -366,6 +368,7 @@ impl Root {
+         // 只作废一次：同步 last_dark，下一帧开头的深浅色检查就不会再整窗重画一遍（以前切主题会连着整窗重画两帧）
+         if let Some(t) = r.theme { if t != self.theme_mode { self.theme_mode = t; self.last_dark = self.theme() == Theme::Dark; self.invalidate_all(); } }
+         if let Some(h) = r.hidden_pages { self.set_hidden_pages(&h, cx); }
++        if let Some(on) = r.nav_locked { if self.nav_locked != on { self.nav_locked = on; let p = self.page; if let Some(nv) = &mut self.nav { if nv.set_locked(on, p) { self.uo_full = true; self.prev_nav = None; } } self.need_layout = true; } }
+         if let Some(sz) = r.window_size { self.new_size = Some(sz); }
+         if let Some(p) = r.page { self.switch_page(p, cx); }
+         if let Some(t) = r.refresh_after { self.refresh_at = Some(self.refresh_at.map(|o| o.min(t)).unwrap_or(t)); }
+@@ -563,6 +566,9 @@ impl Root {
+         if !self.is_kid && self.kids.want_build() { self.need_build = true; }
+         // 子窗口不自己构建：need_build 留着，平台层看到后让主窗口构建
+         if !self.is_kid { for _ in 0..3 { if !self.need_build { break; } self.need_build = false; self.run_build(cx); } }
++        // 对话框平滑移到新的居中位置：这几帧整窗重新合成（旧位置要擦掉；页面本身不重画、不重建）
++        let moving = self.dlg.as_mut().map(|d| d.d.advance(now, cx.scale)).unwrap_or(false);
++        if moving { self.uo_full = true; if let Some(d) = &mut self.dlg { d.cv = None; } }
+         // 构建里改了主题 / 强调色（例如设置页的主题下拉）：这一帧剩下的排版与重画立即改用新主题的资源。
+         // 否则会拿旧主题的颜色把整页重画一遍，而“已应用”的标记已经更新，之后不再重画——就是 v19 的“半浅半深”。
+         if self.theme() != cx.res.theme || self.palette != cx.res.palette {
+@@ -577,6 +583,7 @@ impl Root {
+         let now = cx.now;
+         // 返回按钮可用 = 有导航历史
+         let can_back = match self.page_back { Some(e) => e, None => !self.history.is_empty() };
++        let can_back = can_back && !self.nav_locked;
+         if let Some(nv) = &mut self.nav { if nv.back_enabled != can_back { nv.back_enabled = can_back; } }
+         self.arrange_shell(cx);
+         if self.need_layout || (self.viewport.w - self.last_layout_w).abs() > 0.01 { self.layout(cx); }
+diff --git a/crates/fluent/src/app/steps.rs b/crates/fluent/src/app/steps.rs
+index 93f86c6..e65f3e8 100644
+--- a/crates/fluent/src/app/steps.rs
++++ b/crates/fluent/src/app/steps.rs
+@@ -29,10 +29,14 @@ pub struct StepsW {
+     changed: bool,
+     enabled: bool,
+     widths: Vec<f32>,
++    /// LetRecovery：淡出开始的时刻（随后整个步骤条在 FADE_OUT 秒内淡出）
++    fade_out: Option<f64>,
+ }
++/// 步骤条淡出时长（与信息栏关闭的淡出相同）
++const FADE_OUT: f64 = 0.167;
+ impl StepsW {
+     pub fn new(titles: Vec<String>, current: usize) -> StepsW {
+-        StepsW { titles, descs: Vec::new(), current, error: false, vertical: false, clickable: false, rect: Rect::default(), prev: current, t_change: -10.0, over: None, pressed: None, changed: false, enabled: true, widths: Vec::new() }
++        StepsW { titles, descs: Vec::new(), current, error: false, vertical: false, clickable: false, rect: Rect::default(), prev: current, t_change: -10.0, over: None, pressed: None, changed: false, enabled: true, widths: Vec::new(), fade_out: None }
+     }
+     pub fn set_current(&mut self, c: usize, now: f64) { if c != self.current { self.prev = self.current; self.current = c; self.t_change = now; } }
+     fn status(&self, i: usize) -> StepStatus { if i < self.current { StepStatus::Finish } else if i == self.current { if self.error { StepStatus::Error } else { StepStatus::Process } } else { StepStatus::Wait } }
+@@ -98,6 +102,22 @@ impl Control for StepsW {
+     fn interactive(&self) -> bool { self.clickable }
+     fn bounds(&self) -> Rect { crate::vis::inflate(self.rect, 6.0) }
+     fn paint(&mut self, cv: &mut Canvas, cx: &Ctx) {
++        let alpha = self.fade_out.map(|t0| 1.0 - ((cx.now - t0) / FADE_OUT).clamp(0.0, 1.0) as f32).unwrap_or(1.0);
++        if alpha <= 0.001 { return; }
++        if alpha < 0.999 {
++            let b = self.bounds();
++            let s = cx.scale;
++            let (pw, ph) = ((b.w * s).ceil() as u32 + 2, (b.h * s).ceil() as u32 + 2);
++            let mut tmp = Canvas::new(pw, ph, s);
++            let saved = self.rect;
++            self.rect = Rect::new(saved.x - b.x, saved.y - b.y, saved.w, saved.h);
++            let fade = self.fade_out.take();
++            self.paint(&mut tmp, cx);
++            self.fade_out = fade;
++            self.rect = saved;
++            cv.draw_premul(tmp.pm.data(), pw, ph, Rect::new(b.x, b.y, pw as f32 / s, ph as f32 / s), alpha);
++            return;
++        }
+         let now = cx.now;
+         let s = cx.scale;
+         let n = self.titles.len();
+@@ -155,9 +175,10 @@ impl Control for StepsW {
+         v.r(self.rect).u(self.current as u64).u(self.prev as u64).b(self.error).b(self.vertical).b(self.clickable).u(self.over.map(|x| x as u64 + 1).unwrap_or(0)).b(self.enabled);
+         for t in &self.titles { v.s(t); }
+         for d in &self.descs { v.s(d); }
++        v.f(self.fade_out.map(|t0| (((cx.now - t0) / FADE_OUT).clamp(0.0, 1.0) * 60.0).round() as f32).unwrap_or(-1.0));
+         v.anim(self.animating(cx.now), cx.now);
+     }
+-    fn animating(&self, now: f64) -> bool { now - self.t_change < ANIM + 0.02 }
++    fn animating(&self, now: f64) -> bool { now - self.t_change < ANIM + 0.02 || self.fade_out.is_some_and(|t0| now - t0 < FADE_OUT + 0.02) }
+     fn input(&mut self, e: &Input, cx: &Ctx, _h: &Host) -> bool {
+         if !self.clickable || !self.enabled { return false; }
+                 match *e {
+@@ -198,6 +219,8 @@ impl<'u, 'a> Resp<'u, 'a, StepsW> {
+     pub fn vertical(mut self) -> Self { if let Some(w) = self.w() { w.vertical = true; } self }
+     /// 当前步显示为出错
+     pub fn error(mut self, on: bool) -> Self { if let Some(w) = self.w() { w.error = on; } self }
++    /// LetRecovery：从 `start` 起淡出（None = 正常显示）
++    pub fn fade_out(mut self, start: Option<f64>) -> Self { if let Some(w) = self.w() { w.fade_out = start; } self }
+     /// 允许点已完成的步骤回退
+     pub fn clickable(mut self) -> Self { if let Some(w) = self.w() { w.clickable = true; } self }
+ }
+diff --git a/crates/fluent/src/app/ui.rs b/crates/fluent/src/app/ui.rs
+index 85496a0..1fd434a 100644
+--- a/crates/fluent/src/app/ui.rs
++++ b/crates/fluent/src/app/ui.rs
+@@ -26,6 +26,8 @@ pub struct Requests {
+     pub page_back: Option<bool>,
+     /// 隐藏的页面（ui.set_hidden_pages）
+     pub hidden_pages: Option<Vec<usize>>,
++    /// 锁住导航（ui.set_nav_locked）
++    pub nav_locked: Option<bool>,
+     /// 改主窗口客户区大小（ui.set_window_size）
+     pub window_size: Option<(f32, f32)>,
+     /// 页眉面包屑（ui.page_breadcrumb）：每次构建重设
+@@ -177,6 +179,8 @@ impl<'a> Ui<'a> {
+     /// 隐藏一些页面（下标：`page` 在前、`footer_page` 在后，与 `navigate` 相同）：导航栏不显示、不能切过去，导航历史里也去掉；
+     /// 当前页被隐藏时回到第一个可见的页。状态保持到下次调用，可以每次构建都调用（例如按使用模式精简界面）
+     pub fn set_hidden_pages(&mut self, pages: &[usize]) { self.reqs.hidden_pages = Some(pages.to_vec()); }
++    /// LetRecovery：锁住导航——除当前页外的导航项与返回按钮都不可用（正在执行操作时不能切页）；窗格开合仍可用
++    pub fn set_nav_locked(&mut self, on: bool) { self.reqs.nav_locked = Some(on); }
+     /// 页眉显示面包屑（WinUI BreadcrumbBar，Win11 设置的页眉写法）：`items` 从第一级到当前页，最后一级是当前页（不可点），
+     /// 位置、字号与页面标题相同。用户点了前面某一级时这次构建返回它的序号。进入 / 返回一级时有过渡动画。
+     /// 每次构建都要调用（文字自动翻译），不调用就恢复为页面标题
+diff --git a/crates/fluent/src/dialog.rs b/crates/fluent/src/dialog.rs
+index 614b9aa..e01d519 100644
+--- a/crates/fluent/src/dialog.rs
++++ b/crates/fluent/src/dialog.rs
+@@ -53,6 +53,9 @@ pub const SHADOW_Z: f32 = 128.0;
+ pub struct Dialog {
+     /// 显示后的上边缘与当时的窗口大小（内容高度变化时保持上边缘不动）
+     pub anchor: Option<(f32, (f32, f32))>,
++    /// 居中位置变了（内容变高 / 变矮）：从哪儿、什么时候开始平滑移过去；目标位置
++    move_from: Option<(f32, f64)>,
++    target_y: f32,
+     shadow: [crate::shadow::ShadowCache; 2],
+     pub title: String, pub content: String, pub buttons: Vec<(Button, u8)>, pub default_btn: u8,
+     t_show: f64, t_hide: Option<f64>, until: f64, focus: Option<usize>, capture: Option<usize>,
+@@ -80,7 +83,7 @@ impl Dialog {
+             buttons.push((if id == default_btn { Button::accent(t) } else { Button::new(t) }, id));
+         }
+         let focus = buttons.iter().position(|(_, id)| *id == default_btn).or(if buttons.is_empty() { None } else { Some(0) });
+-        let mut d = Dialog { anchor: None, shadow: Default::default(), pc: None, pc_key: None, title: title.into(), content: content.into(), buttons, default_btn, t_show: cx.now, t_hide: None, until: 0.0, focus, capture: None,
++        let mut d = Dialog { anchor: None, move_from: None, target_y: 0.0, shadow: Default::default(), pc: None, pc_key: None, title: title.into(), content: content.into(), buttons, default_btn, t_show: cx.now, t_hide: None, until: 0.0, focus, capture: None,
+             panel: Rect::default(), top_h: 0.0, title_lines: Vec::new(), content_lines: Vec::new(), body: None, body_rect: Rect::default(), row: Rect::default(),
+             scroll: 0.0, scroll_max: 0.0, smooth: None, body_view: Rect::default(), sbar: crate::scroll::ScrollBar::new(true) };
+         if let Some(i) = d.focus { d.buttons[i].0.focused = true; }
+@@ -92,7 +95,25 @@ impl Dialog {
+     }
+     pub fn hiding(&self) -> bool { self.t_hide.is_some() }
+     pub fn done(&self, now: f64, anim: bool) -> bool { self.t_hide.is_some() && (!anim || now >= self.until) }
+-    pub fn animating(&self, now: f64) -> bool { now < self.until || self.smooth.is_some() || self.buttons.iter().any(|(b, _)| b.animating(now)) }
++    pub fn animating(&self, now: f64) -> bool { now < self.until || self.smooth.is_some() || self.move_from.is_some() || self.buttons.iter().any(|(b, _)| b.animating(now)) }
++    /// 平滑移到新居中位置途中的纵坐标
++    fn current_y(&self, now: f64, s: f32) -> f32 {
++        match self.move_from {
++            Some((from, t0)) => {
++                let t = (((now - t0) / 0.25) as f32).clamp(0.0, 1.0);
++                let e = crate::anim::bezier_ease([0.0, 0.0, 0.0, 1.0], t);
++                lr(from + (self.target_y - from) * e, s)
++            }
++            None => self.target_y,
++        }
++    }
++    /// 每帧调用：移动途中更新面板位置（内容都按面板原点放，跟着一起移）；返回是否还在移动
++    pub fn advance(&mut self, now: f64, s: f32) -> bool {
++        let Some((_, t0)) = self.move_from else { return false };
++        self.panel.y = self.current_y(now, s);
++        if now - t0 >= 0.25 { self.move_from = None; self.panel.y = self.target_y; }
++        true
++    }
+     pub fn anim(&self, cx: &Ctx) -> (f32, f32) {
+         let faster = dur(cx, "ControlFasterAnimationDuration") as f32;
+         let ks = spline(cx, "ControlFastOutSlowInKeySpline");
+@@ -152,10 +173,24 @@ impl Dialog {
+         self.sbar.visible = self.scroll_max > 0.0;
+         self.sbar.viewport = view_h; self.sbar.extent = ch; self.sbar.offset = self.scroll;
+         self.sbar.rect = Rect::new(self.body_view.right() + ((pad[2] - bar) * 0.5).max(0.0), y0, bar, view_h);
+-        // 第一次居中；之后内容变高 / 变矮时上边缘不动（放不下时再往上挪），不再重新居中导致对话框上下跳。窗口大小变了重新居中
+-        let centered = lr((win.1 - h) * 0.5, s);
+-        let y = match self.anchor { Some((y0, w0)) if w0 == win => lr(y0.min(win.1 - h).max(0.0), s), _ => centered };
+-        self.anchor = Some((y, win));
++        // 总是上下左右居中（与 WinUI ContentDialog 相同）。内容变高 / 变矮后不是一下跳过去，而是在 0.25 秒内平滑移到新的居中位置；
++        // 窗口大小变了直接居中（LetRecovery）
++        let centered = lr((win.1 - h) * 0.5, s).max(0.0);
++        let y = match self.anchor {
++            Some((_, w0)) if w0 == win => {
++                if (centered - self.target_y).abs() > 0.5 {
++                    self.move_from = Some((self.panel.y, cx.now));
++                    self.target_y = centered;
++                }
++                self.current_y(cx.now, s)
++            }
++            _ => {
++                self.move_from = None;
++                self.target_y = centered;
++                centered
++            }
++        };
++        self.anchor = Some((centered, win));
+         self.panel = Rect::new(lr((win.0 - w) * 0.5, s), y, w, h);
+         // CommandSpace 列：Primary(*) FirstSpacer SecondaryColumn SecondSpacer(ButtonSpacing) Close(*)；ButtonsVisibilityStates 决定列宽与按钮所在列
+         let (cy, cw) = (bt[1] + self.top_h + pad[1], w - chrome_w);
+diff --git a/crates/fluent/src/expander.rs b/crates/fluent/src/expander.rs
+index 922b025..e13d180 100644
+--- a/crates/fluent/src/expander.rs
++++ b/crates/fluent/src/expander.rs
+@@ -20,7 +20,9 @@ pub const EX_WINUI: (&StyleDef, &StyleDef) = (&tokens::STYLE_EXPANDER, &tokens::
+ /// SettingsExpander 内部 Expander：SettingsExpanderExpanderStyle + SettingsExpanderHeaderDownStyle（Community Toolkit SettingsExpander.xaml:125-582）
+ pub const EX_SETTINGS: (&StyleDef, &StyleDef) = (&tokens::STYLE_SETTINGS_EXPANDER_EXPANDER, &tokens::STYLE_SETTINGS_EXPANDER_HEADER_DOWN);
+ /// SettingsExpander 模板中 <muxc:Expander> 元素上的本地值（SettingsExpander.xaml:77-85：TemplateBinding 到 SettingsExpander 自身的 Setter）
+-pub const SE_EXPANDER_LOCAL: &[(&str, &str)] = &[("MinHeight", "{ThemeResource SettingsCardMinHeight}"), ("CornerRadius", "{ThemeResource ControlCornerRadius}")];
++/// LetRecovery：内容区背景与头部卡片相同（Windows 11 设置里的折叠卡片上下同色；Toolkit 原样式内容区用
++/// CardBackgroundFillColorSecondaryBrush，看起来上下两截颜色不同）
++pub const SE_EXPANDER_LOCAL: &[(&str, &str)] = &[("MinHeight", "{ThemeResource SettingsCardMinHeight}"), ("CornerRadius", "{ThemeResource ControlCornerRadius}"), ("Background", "{ThemeResource CardBackgroundFillColorDefaultBrush}")];
+ /// SettingsExpander 模板中头部 <local:SettingsCard> 的本地值（SettingsExpander.xaml:86-95）
+ pub const SE_HEADER_CARD_LOCAL: &[(&str, &str)] = &[("Padding", "{StaticResource SettingsExpanderHeaderPadding}"), ("VerticalAlignment", "Center"), ("Background", "Transparent"), ("BorderThickness", "0")];
+ 
+diff --git a/crates/fluent/src/nav.rs b/crates/fluent/src/nav.rs
+index f146b5b..48511c8 100644
+--- a/crates/fluent/src/nav.rs
++++ b/crates/fluent/src/nav.rs
+@@ -147,6 +147,13 @@ impl NavView {
+         if changed { if let Some(NavFocus::Item(i)) = self.focus { if hidden.contains(&i) { self.focus = None; } } self.invalidate(); }
+         changed
+     }
++    /// 锁住 / 解锁：除 `current` 外的条目都不可用；变了返回 true 并整个重画
++    pub fn set_locked(&mut self, locked: bool, current: usize) -> bool {
++        let mut changed = false;
++        for i in 0..self.count() { let e = !locked || i == current; let it = self.item_mut(i); if it.enabled != e { it.enabled = e; it.over = false; it.pressed = false; changed = true; } }
++        if changed { self.invalidate(); }
++        changed
++    }
+     fn item(&self, i: usize) -> &NavItem { if i < self.items.len() { &self.items[i] } else { &self.footer[i - self.items.len()] } }
+     fn item_mut(&mut self, i: usize) -> &mut NavItem { let n = self.items.len(); if i < n { &mut self.items[i] } else { &mut self.footer[i - n] } }
+     fn compact_len(&self, cx: &Ctx) -> f32 { cx.res.v_num(ev(cx, NV, setter(NV, "CompactPaneLength"))).unwrap_or(0.0) }

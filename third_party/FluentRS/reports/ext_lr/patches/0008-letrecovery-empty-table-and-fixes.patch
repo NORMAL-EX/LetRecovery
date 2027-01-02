@@ -1,0 +1,286 @@
+--- a/crates/fluent/src/app/combo.rs
++++ b/crates/fluent/src/app/combo.rs
+@@ -328,6 +328,24 @@
+         assert_eq!((p.x, p.w, p.y), (r.x, r.w, r.bottom()));
+     }
+ 
++    /// 第一次打开就按输入框的真实宽度省略，不用等下一次构建
++    #[test]
++    fn the_first_opening_already_knows_how_wide_the_box_is() {
++        let path = r"E:\系统镜像\Windows 11\24H2\zh-cn_windows_11_consumer_editions_version_24h2_x64_dvd.iso";
++        let app = App::new("t").page("t", '\0', move |ui, s: &mut Demo| {
++            let _ = ui.grid(&[super::super::core::Col::Auto, super::super::core::Col::Star(1.0)], |ui| {
++                ui.label("镜像");
++                ui.combo(&mut s.text, &[path], &[]).fill().changed()
++            });
++        });
++        let (cfg, build) = app.into_parts(Demo { text: String::new(), commits: Default::default() });
++        let mut h = Headless::new(cfg, build, 900.0, 600.0, 1.0, Theme::Light, crate::text::Fonts::load(None));
++        h.settle(0.2);
++        click_box(&mut h);
++        let shown = combo(&mut h).cb.fitted_text(0);
++        assert!(shown.starts_with(r"E:\") && shown.ends_with("x64_dvd.iso") && shown.chars().count() > 40, "{shown}");
++    }
++
+     #[test]
+     fn long_paths_lose_their_middle_first() {
+         use crate::app::draw::middle_ellipsis;
+@@ -340,6 +358,11 @@
+         // 文件名自己就放不下：两头都留，扩展名还在
+         let name = fit(r"E:\镜像\zh-cn_windows_10_business_editions_x64.iso", 20);
+         assert!(name.starts_with(r"…\zh-cn") && name.ends_with("x64.iso") && name.chars().count() <= 20, "{name}");
++        // 宽一些时，位置和文件名都看得出来
++        let both = fit(r"E:\镜像\zh-cn_windows_10_business_editions_x64.iso", 36);
++        assert!(both.starts_with(r"E:\镜像\zh-cn") && both.ends_with("x64.iso"), "{both}");
++        let deep = fit(r"E:\软件\系统\镜像\旧版\zh-cn_windows_10_business_editions_x64.iso", 36);
++        assert!(deep.starts_with(r"E:\…\旧版\zh-cn") && deep.ends_with("x64.iso"), "{deep}");
+         assert_eq!(fit("abcdefghij", 5), "ab…ij");
+         assert_eq!(fit("ab", 0), "…");
+     }
+--- a/crates/fluent/src/app/draw.rs
++++ b/crates/fluent/src/app/draw.rs
+@@ -193,36 +193,55 @@
+     cx.fonts.draw(cv, &ell, lr(x, sc) + w, lr(top + asc, sc), argb, None);
+     true
+ }
+-/// 放不下时省略中间一段：路径从中间去掉几级文件夹，盘符和文件名都留着（`E:\\…\\pe\\boot.wim`）；还放不下、或者不是路径的，去掉中间几个字。
+-/// `fits` 判断一段文字放不放得下
++/// 放不下时省略中间一段：路径从中间去掉几级文件夹，盘符和文件名都留着（`E:\\…\\pe\\boot.wim`）；还放不下就再省略文件名中间几个字，
++/// 前面仍尽量留着位置（`E:\\系统\\zh-cn_wi…_x64.iso`）；不是路径的，去掉中间几个字。`fits` 判断一段文字放不放得下
+ pub fn middle_ellipsis(text: &str, fits: &dyn Fn(&str) -> bool) -> String {
+     if fits(text) { return text.to_string(); }
+     let parts: Vec<&str> = text.split('\\').collect();
+-    let mut rest = text;
+-    let mut lead = "";
+-    if parts.len() > 2 {
+-        let inner = parts.len() - 2;
++    let last = parts.len() - 1;
++    let mut leads: Vec<String> = Vec::new();
++    if last > 1 {
++        let inner = last - 1;
+         for cut in 1..=inner {
+             // 去掉的几级尽量居中
+             let from = 1 + (inner - cut) / 2;
+             let t = format!("{}\\…\\{}", parts[..from].join("\\"), parts[from + cut..].join("\\"));
+             if fits(&t) { return t; }
+         }
+-        rest = parts[parts.len() - 1];
+-        lead = "…\\";
+-    }
+-    let chars: Vec<char> = rest.chars().collect();
+-    let make = |keep: usize| -> String {
+-        // 后半多留一点，扩展名和版本号都在后面
+-        let tail = keep.div_ceil(2);
+-        let head: String = chars[..keep - tail].iter().collect();
+-        let end: String = chars[chars.len() - tail..].iter().collect();
+-        format!("{lead}{head}…{end}")
++        // 文件名自己就放不下：从留得最多的位置说明开始试
++        leads.push(format!("{}\\", parts[..last].join("\\")));
++        if inner > 1 { leads.push(format!("{}\\…\\{}\\", parts[0], parts[last - 1])); }
++        leads.push(format!("{}\\…\\", parts[0]));
++        leads.push("…\\".into());
++    } else if last == 1 {
++        leads.push(format!("{}\\", parts[0]));
++        leads.push("…\\".into());
++    } else { leads.push(String::new()); }
++    let name: Vec<char> = parts[last].chars().collect();
++    // 在 lead 后面最多能留下文件名的几个字
++    let trim = |lead: &str| -> (usize, String) {
++        let make = |keep: usize| -> String {
++            // 后半多留一点，扩展名和版本号都在后面
++            let tail = keep.div_ceil(2);
++            let head: String = name[..keep - tail].iter().collect();
++            let end: String = name[name.len() - tail..].iter().collect();
++            format!("{lead}{head}…{end}")
++        };
++        let (mut low, mut high) = (0, name.len().saturating_sub(1));
++        while low < high { let mid = (low + high).div_ceil(2); if fits(&make(mid)) { low = mid; } else { high = mid - 1; } }
++        (low, make(low))
+     };
+-    let (mut low, mut high) = (0, chars.len().saturating_sub(1));
+-    while low < high { let mid = (low + high).div_ceil(2); if fits(&make(mid)) { low = mid; } else { high = mid - 1; } }
+-    make(low)
++    let mut out = String::new();
++    for lead in &leads {
++        let (kept, shown) = trim(lead);
++        out = shown;
++        // 位置说明不能把文件名挤得认不出来
++        if kept >= NAME_KEPT.min(name.len().saturating_sub(1)) { break; }
++    }
++    out
+ }
++/// 省略以后文件名至少留几个字，不够就少写一点位置
++const NAME_KEPT: usize = 24;
+ /// 多行折行文字：返回 (宽, 高)；cv = None 时只测量
+ pub fn wrapped(cv: Option<&mut Canvas>, cx: &Ctx, s: &str, x: f32, y: f32, max_w: f32, size: f32, weight: u16, argb: u32) -> (f32, f32) {
+     let lines = cx.fonts.wrap(s, size, weight, max_w.max(1.0));
+--- a/crates/fluent/src/app/table.rs
++++ b/crates/fluent/src/app/table.rs
+@@ -152,6 +152,8 @@
+     pub checks: bool,
+     pub striped: bool,
+     pub empty: String,
++    /// 空状态的图标（'\0' = 只有一行字）和标题下面的一句说明（LetRecovery 补丁 0008）
++    pub empty_icon: char, pub empty_sub: String,
+     enabled: bool, focused: bool, kbd: bool, touch: bool,
+     /// 视图顺序 → 数据行号（排序后）；None = 原顺序
+     perm: Option<Vec<usize>>,
+@@ -223,7 +225,7 @@
+     pub fn col_bounds(&self) -> Vec<(f32, f32)> { self.col_x() }
+     pub fn new(cols: Vec<Column>) -> TableW {
+         let n = cols.len();
+-        TableW { cols, rows: 0, rect: Rect::default(), multi: false, checks: false, striped: false, empty: String::new(), enabled: true, focused: false, kbd: false, touch: false,
++        TableW { cols, rows: 0, rect: Rect::default(), multi: false, checks: false, striped: false, empty: String::new(), empty_icon: '\0', empty_sub: String::new(), enabled: true, focused: false, kbd: false, touch: false,
+             perm: None, sort: None, version: 0, sorted_for: None, selected: Vec::new(), anchor: None, cursor_row: None, cache: HashMap::new(), cache_range: (0, 0), want: (0, 0),
+             widths: vec![0.0; n], user_w: vec![None; n], scroll: 0.0, smooth: None, over_row: None, over_head: None, over_sep: None, over_hcheck: false, pressed_head: None, pressed_hcheck: false,
+             resizing: None, pressed_row: None, last_click: (-10.0, None), changed: false, activated: None, sort_changed: false, need_rows: true, auto_w: vec![0.0; n], px_scale: 0.0,
+@@ -361,7 +363,7 @@
+     /// 整体指纹：变了就整块重画
+     fn global_key(&self, cx: &Ctx) -> u64 {
+         let mut v = V::default();
+-        v.r(self.rect).b(self.enabled).u(cx.res.theme as u64).f(cx.scale).b(self.checks).b(self.striped).b(self.multi).s(&self.empty).b(self.rows == 0).f(self.item_h).f(self.pad_l).f(self.pad_r);
++        v.r(self.rect).b(self.enabled).u(cx.res.theme as u64).f(cx.scale).b(self.checks).b(self.striped).b(self.multi).s(&self.empty).s(&self.empty_sub).u(self.empty_icon as u64).b(self.rows == 0).f(self.item_h).f(self.pad_l).f(self.pad_r);
+         for c in &self.cols { v.s(&c.title).u(c.align as u64).b(c.sortable); }
+         for w in &self.widths { v.f(*w); }
+         v.key()
+@@ -774,12 +776,7 @@
+         self.paint_head(cv, cx);
+         // 表体与滚动条在自带的合成层里（update_layers），这里只画卡片底、表头与空表提示
+         let b = self.body();
+-        if self.rows == 0 {
+-            let fg2 = solid(cx, "TextFillColorSecondaryBrush");
+-            let e = if self.empty.is_empty() { crate::i18n::tr("暂无数据") } else { self.empty.clone() };
+-            let w = draw::text_w(cx, &e, 14.0, 400);
+-            draw::text_vc(cv, cx, &e, b.x + (b.w - w) * 0.5, b.y, b.h.min(120.0), 14.0, 400, fg2);
+-        }
++        if self.rows == 0 { self.paint_empty(cv, cx, b); }
+         let n = self.cols.len();
+         self.painted = Some(Painted { global: self.global_key(cx), head: (0..n).map(|i| self.head_key(i, now)).collect(), hcheck: self.hcheck_key(now) });
+     }
+@@ -886,7 +883,40 @@
+     fn paint_layer(&mut self, cv: &mut Canvas, cx: &Ctx) { self.menu.paint_layer(cv, cx) }
+ }
+ 
++/// 空状态：图标大小、图标与标题的间距、标题与说明的间距、说明最宽多少
++const EMPTY_ICON: f32 = 32.0;
++const EMPTY_GAP: f32 = 12.0;
++const EMPTY_SUB_GAP: f32 = 4.0;
++const EMPTY_WIDTH: f32 = 440.0;
+ impl TableW {
++    /// 没有数据时放得下图标、标题和两行说明的表格高度（含表头）
++    pub const EMPTY_HEIGHT: f32 = HEAD_H + 156.0;
++    /// 没有数据：图标 + 标题 + 可选的一句说明，在表体里上下左右居中；没给图标时只有一行字（LetRecovery 补丁 0008）
++    fn paint_empty(&self, cv: &mut Canvas, cx: &Ctx, b: Rect) {
++        let title = if self.empty.is_empty() { crate::i18n::tr("暂无数据") } else { self.empty.clone() };
++        let (fg, fg2) = (solid(cx, "TextFillColorPrimaryBrush"), solid(cx, "TextFillColorSecondaryBrush"));
++        if self.empty_icon == '\0' {
++            let w = draw::text_w(cx, &title, 14.0, 400);
++            draw::text_vc(cv, cx, &title, b.x + (b.w - w) * 0.5, b.y, b.h.min(120.0), 14.0, 400, fg2);
++            return;
++        }
++        let (title_h, sub_h) = (draw::line_h(cx, 14.0, 600), draw::line_h(cx, 12.0, 400));
++        let sub = if self.empty_sub.is_empty() { Vec::new() } else { cx.fonts.wrap(&self.empty_sub, 12.0, 400, (b.w - 32.0).clamp(1.0, EMPTY_WIDTH)) };
++        let under = if sub.is_empty() { 0.0 } else { EMPTY_SUB_GAP + sub_h * sub.len() as f32 };
++        let mut y = b.y + ((b.h - EMPTY_ICON - EMPTY_GAP - title_h - under) * 0.5).max(8.0);
++        let x = b.x + (b.w - EMPTY_ICON) * 0.5;
++        // 没有这个字形时（Win7、PE 没有图标字体）用随包都有的 Info
++        if !draw::glyph(cv, cx, self.empty_icon, x, y, EMPTY_ICON, fg2) { draw::glyph(cv, cx, '\u{E946}', x, y, EMPTY_ICON, fg2); }
++        y += EMPTY_ICON + EMPTY_GAP;
++        let w = draw::text_w(cx, &title, 14.0, 600);
++        draw::text(cv, cx, &title, b.x + (b.w - w) * 0.5, y, 14.0, 600, fg);
++        y += title_h + EMPTY_SUB_GAP;
++        let asc = cx.fonts.line(12.0, 400).0;
++        for line in &sub {
++            cx.fonts.draw(cv, line, lr(b.x + (b.w - line.width) * 0.5, cx.scale), lr(y + asc, cx.scale), fg2, None);
++            y += sub_h;
++        }
++    }
+     fn handle(&mut self, e: &Input, cx: &Ctx) -> bool {
+         let now = cx.now;
+         match *e {
+@@ -1067,6 +1097,12 @@
+     pub fn striped(mut self) -> Self { if let Some(w) = self.w() { w.striped = true; } self }
+     /// 没有数据时显示的文字（自动翻译）
+     pub fn empty_text(mut self, t: &str) -> Self { let t = crate::i18n::tr(t); if let Some(w) = self.w() { w.empty = t; } self }
++    /// 没有数据时显示图标、标题和一句说明（不要说明就传空串；文字自动翻译）。高度至少给 [`TableW::EMPTY_HEIGHT`]
++    pub fn empty(mut self, icon: char, title: &str, subtitle: &str) -> Self {
++        let (title, subtitle) = (crate::i18n::tr(title), crate::i18n::tr(subtitle));
++        if let Some(w) = self.w() { w.empty = title; w.empty_icon = icon; w.empty_sub = subtitle; }
++        self
++    }
+ }
+ 
+ #[cfg(test)]
+@@ -1143,6 +1179,30 @@
+         assert_eq!(log.borrow().as_slice(), ["sel 2", "2:0", "copy 2"]);
+     }
+ 
++    /// 空表格：说明文字参与指纹（换了要重画），没有数据时键盘和鼠标都不出错
++    #[test]
++    fn an_empty_table_shows_an_icon_a_title_and_a_hint() {
++        let hint = Rc::new(RefCell::new(String::new()));
++        let text = hint.clone();
++        let app = App::new("t").page("t", '\0', move |ui, s: &mut Demo| {
++            let hint = text.borrow().clone();
++            ui.table(&mut s.table, &[Column::new("名称")], 0, |_, _| String::new()).empty('\u{E946}', "没有内容", &hint).height(TableW::EMPTY_HEIGHT);
++        });
++        let (cfg, build) = app.into_parts(Demo { table: TableState::default(), log: Default::default() });
++        let mut h = Headless::new(cfg, build, 900.0, 600.0, 1.0, Theme::Light, crate::text::Fonts::load(None));
++        h.settle(0.2);
++        let before = h.with_ctx(|r, cx| r.core.nodes.values().find_map(|n| n.w.as_any().downcast_ref::<TableW>()).map(|t| t.global_key(cx)));
++        *hint.borrow_mut() = "一句说明".into();
++        h.root.invalidate_all();
++        h.settle(0.2);
++        let after = h.with_ctx(|r, cx| r.core.nodes.values().find_map(|n| n.w.as_any().downcast_ref::<TableW>()).map(|t| t.global_key(cx)));
++        assert!(before.is_some() && before != after);
++        let (x, y) = at(&mut h, 0);
++        h.click(x, y);
++        h.key(0x28);
++        assert!(table(&mut h).selected.is_empty());
++    }
++
+     #[test]
+     fn there_is_no_menu_on_empty_space_or_without_items() {
+         let (mut h, _) = harness(true);
+--- a/crates/fluent/src/dialog.rs
++++ b/crates/fluent/src/dialog.rs
+@@ -160,14 +160,15 @@
+         let cmd = if self.buttons.is_empty() { 0.0 } else { pad[1] + bh + pad[3] };
+         // 高度不超过 MaxHeight，也不超过窗口（BackgroundElement 在铺满窗口的 LayoutRoot 里居中，可用高度就是窗口高度）；
+         // 可用高度不够时 DialogSpace 的 * 行收缩，按钮行照常显示
+-        let h = lr((bt[1] + top + cmd + bt[3]).clamp(minh, maxh).min(win.1.max(1.0)), s);
++        // 向上取整：四舍五入可能比内容矮一点点，内容区就会多出一根几乎滚不动的滚动条（LetRecovery 补丁 0008）
++        let h = lr_ceil((bt[1] + top + cmd + bt[3]).clamp(minh, maxh), s).min(win.1.max(1.0));
+         self.top_h = h - bt[1] - bt[3] - cmd; // DialogSpace 第 0 行为 *，多余高度归内容区
+         self.row = Rect::new(bt[0], bt[1], w - bt[0] - bt[2], self.top_h.max(0.0));
+         // 自定义内容放不下：内容区可见高度 = 第 0 行里标题以下剩的高度，其余靠滚动（标题固定）。模板的 ContentScrollViewer 本身不滚动
+         // （VerticalScrollBarVisibility="Disabled"，ContentDialog_themeresources.xaml:232），长内容的标准写法是在 Content 里放 ScrollViewer——
+         // 这里等于替应用包了这一层（LetRecovery 补丁）。纯文字内容（ui.dialog）不滚动，超出部分裁掉
+         let view_h = (self.top_h - (y0 - bt[1]) - pad[3] - sep[1] - sep[3]).max(0.0);
+-        self.scroll_max = (ch - view_h).max(0.0);
++        self.scroll_max = if ch - view_h < 1.0 { 0.0 } else { ch - view_h };
+         if self.scroll_max <= 0.0 { self.scroll = 0.0; self.smooth = None; } else { self.scroll = self.scroll.clamp(0.0, self.scroll_max); }
+         self.body_rect = Rect::new(bt[0] + pad[0], y0 - self.scroll, avail, ch);
+         self.body_view = if self.scroll_max > 0.0 { Rect::new(bt[0] + pad[0], y0, avail, view_h) } else { self.body_rect };
+--- a/crates/fluent/src/ext_b/combobox.rs
++++ b/crates/fluent/src/ext_b/combobox.rs
+@@ -656,6 +656,9 @@
+ impl ComboBox {
+     /// 浮层里的条目与滚动条（ScrollViewer 视口内），画到画布 c（像素裁剪 clip）
+     fn paint_items(&mut self, c: &mut Canvas, cx: &Ctx, g: &Geom, clip: [i32; 4]) {
++        // 第一次排版时还不知道输入框最后有多宽（按默认的 200 量的）；照那个宽度省略，打开就只剩“…\…”，
++        // 要等下一次构建才好（LetRecovery 补丁 0008）。宽度没变时 fit 直接返回
++        if self.attach { self.fit(cx); }
+         let s = cx.scale;
+         let m = self.met;
+         // ScrollViewer 视口：条目与滚动条再裁剪到视口
+@@ -801,6 +804,9 @@
+     pub fn set_index(&mut self, i: usize) -> bool { self.select(i) }
+     pub fn face_rect(&self) -> Rect { self.face() }
+     pub fn scroll_offset(&self) -> f32 { self.dscroll }
++    /// 第 i 项现在显示成什么（测试用）
++    #[cfg(test)]
++    pub(crate) fn fitted_text(&self, i: usize) -> String { self.fitted.get(i).cloned().unwrap_or_default() }
+     /// 浮层看得见的部分（测试用）
+     #[cfg(test)]
+     pub(crate) fn popup_shown(&self) -> Rect { self.geom().shown }

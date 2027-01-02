@@ -1,3 +1,4 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! Read and validate international defaults from an applied offline Windows installation.
 //!
 //! This is the deterministic fallback for environments whose DISM international provider

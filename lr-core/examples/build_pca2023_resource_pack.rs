@@ -1,3 +1,4 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! Build and validate a minimal offline PCA2023 compatibility resource WIM.
 //!
 //! This developer tool captures an ordinary directory with the project's

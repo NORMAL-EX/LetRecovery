@@ -6,3 +6,6 @@ assets/release/bin/drivers/** -text -whitespace
 # UefiSeven payloads are byte-locked release resources. Windows checkout must
 # not rewrite the INI line endings because that invalidates the size and hash.
 assets/release/bin/uefiseven/** -text -whitespace
+
+# Pre-rendered Fluent icon coverage masks are raw bytes.
+desktop/assets/fluent_icons/*.a8 binary

@@ -1,9 +1,10 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! Strict manifest for files and partition-cleanup authority referenced by a cross-reboot task.
 //!
 //! The manifest is public. Its exact length and SHA-256 must be embedded in the configuration
 //! authenticated by `handoff_auth`; a manifest digest alone is not an authorization boundary.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use anyhow::{bail, Context, Result};
 use sha2::{Digest, Sha256};
@@ -15,8 +16,15 @@ use crate::install_handoff::{
 };
 
 pub const HANDOFF_MANIFEST_MAGIC: &str = "LRHM3";
-pub const HANDOFF_MANIFEST_MAX_BYTES: usize = 4 * 1024 * 1024;
-pub const HANDOFF_MANIFEST_MAX_ARTIFACTS: usize = 4096;
+pub const HANDOFF_MANIFEST_MAX_BYTES: usize = 32 * 1024 * 1024;
+/// 一次交接最多登记的文件数。导出的驱动按文件逐个登记，驱动装得多的电脑（或者同时带了一份驱动备份）
+/// 很容易超过最初的 4096 个（issue #31）。
+pub const HANDOFF_MANIFEST_MAX_ARTIFACTS: usize = 65_536;
+/// 没有声明 [`PE_LARGE_MANIFEST_CAPABILITY`] 的旧版 PE 能接受的上限
+pub const LEGACY_MANIFEST_MAX_ARTIFACTS: usize = 4096;
+pub const LEGACY_MANIFEST_MAX_BYTES: usize = 4 * 1024 * 1024;
+/// PE 镜像在 `handoff-capabilities.txt` 里声明的能力：接受上面的新上限
+pub const PE_LARGE_MANIFEST_CAPABILITY: &str = "large-manifest-v1";
 pub const HANDOFF_ARTIFACT_MAX_PATH_BYTES: usize = 4096;
 pub const HANDOFF_ARTIFACT_MAX_BYTES: u64 = 4 * 1024 * 1024 * 1024 * 1024;
 
@@ -131,7 +139,7 @@ impl ArtifactRole {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum ArtifactLocation {
     PublicData,
     ProtectedBoot,
@@ -300,7 +308,9 @@ impl HandoffManifest {
             staging.validate()?;
         }
         let mut total_bytes = 0_u64;
-        let mut paths: Vec<(ArtifactLocation, &str)> = Vec::with_capacity(self.artifacts.len());
+        // 按粗略的键分桶，只在桶里逐对精确比较：几万个文件时不能再两两比较全部路径
+        let mut paths: HashMap<(ArtifactLocation, String), Vec<&str>> =
+            HashMap::with_capacity(self.artifacts.len());
         let mut roles: BTreeMap<ArtifactRole, Vec<&ArtifactRecord>> = BTreeMap::new();
         let mut previous = None;
         for artifact in &self.artifacts {
@@ -316,14 +326,15 @@ impl HandoffManifest {
                 bail!("handoff artifacts are not in strict canonical order");
             }
             previous = Some(key);
-            for (location, path) in &paths {
-                if *location == artifact.location
-                    && paths_equal_ignore_case(path, &artifact.relative_path)?
-                {
+            let bucket = paths
+                .entry((artifact.location, case_bucket(&artifact.relative_path)))
+                .or_default();
+            for path in bucket.iter() {
+                if paths_equal_ignore_case(path, &artifact.relative_path)? {
                     bail!("handoff manifest contains a duplicate case-insensitive path");
                 }
             }
-            paths.push((artifact.location, &artifact.relative_path));
+            bucket.push(&artifact.relative_path);
             roles.entry(artifact.role).or_default().push(artifact);
         }
         validate_role_matrix(self.purpose, self.auto_staging.is_some(), &roles)?;
@@ -825,6 +836,20 @@ fn artifact_key(value: &ArtifactRecord) -> (ArtifactRole, u32, ArtifactLocation,
     )
 }
 
+/// 忽略大小写相等的两条路径一定落在同一个桶里：ASCII 字母转小写；非 ASCII 字符，以及可能与它们互相
+/// 折叠的 i、s、k（ı、ſ、K）都换成同一个占位符。桶里再用系统的比较规则精确判断。
+fn case_bucket(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    for unit in path.encode_utf16() {
+        let c = match u8::try_from(unit) {
+            Ok(byte) if byte.is_ascii() => byte.to_ascii_lowercase() as char,
+            _ => '*',
+        };
+        out.push(if matches!(c, 'i' | 's' | 'k') { '*' } else { c });
+    }
+    out
+}
+
 #[cfg(windows)]
 fn paths_equal_ignore_case(left: &str, right: &str) -> Result<bool> {
     use windows::Win32::Globalization::{CompareStringOrdinal, CSTR_EQUAL};
@@ -1040,6 +1065,40 @@ mod tests {
             vec![artifact("Images\\A.wim", 0), artifact("images\\a.WIM", 1),],
         )
         .is_err());
+    }
+
+    #[test]
+    fn case_buckets_never_separate_equal_paths() {
+        assert_eq!(case_bucket("Drivers\\A.INF"), case_bucket("drivers\\a.inf"));
+        assert_eq!(case_bucket("\u{212A}.sys"), case_bucket("k.SYS"));
+        assert_eq!(case_bucket("É.cat"), case_bucket("é.CAT"));
+        assert_ne!(case_bucket("a.inf"), case_bucket("b.inf"));
+    }
+
+    #[test]
+    fn exported_driver_sets_above_the_legacy_limit_are_accepted() {
+        // issue #31：153 个驱动包再加一份同样的驱动备份，超过原来的 4096 个文件
+        let mut artifacts = vec![artifact("LetRecovery_Data\\install.wim", 0)];
+        for ordinal in 0..(LEGACY_MANIFEST_MAX_ARTIFACTS as u32 + 1500) {
+            let mut record = artifact(
+                &format!("LetRecovery_Data\\drivers\\oem{ordinal}.inf_amd64\\driver.sys"),
+                ordinal,
+            );
+            record.role = ArtifactRole::PreservedDriver;
+            artifacts.push(record);
+        }
+        let manifest = HandoffManifest::new(
+            HandoffPurpose::Install,
+            "00112233445566778899aabbccddeeff",
+            DATA_TOKEN,
+            Some(TARGET_TOKEN.to_owned()),
+            None,
+            artifacts,
+        )
+        .unwrap();
+        let bytes = manifest.to_bytes().unwrap();
+        assert!(bytes.len() < HANDOFF_MANIFEST_MAX_BYTES);
+        assert_eq!(HandoffManifest::parse(&bytes).unwrap(), manifest);
     }
 
     #[test]

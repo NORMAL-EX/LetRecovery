@@ -1,135 +1,307 @@
-# PolyForm Noncommercial License 1.0.0
+LetRecovery 许可证 / LetRecovery License
+=========================================
 
-<https://polyformproject.org/licenses/noncommercial/1.0.0>
+Copyright © 2026-present Cloud-PE Dev. (NORMAL-EX & hwyyds)
 
-## Acceptance
+LetRecovery 以 Apache License 2.0（全文附后）授权，并附加下列条款。附加条款是授权条件的一部分；
+与 Apache License 2.0 不一致时，以附加条款为准。
 
-In order to get any license under these terms, you must agree
-to them as both strict obligations and conditions to all
-your licenses.
+LetRecovery is licensed under the Apache License, Version 2.0 (full text below), subject to the
+additional terms that follow. The additional terms are conditions of the license; where they differ
+from the Apache License 2.0, the additional terms prevail.
 
-## Copyright License
 
-The licensor grants you a copyright license for the
-software to do everything you might do with the software
-that would otherwise infringe the licensor's copyright
-in it for any permitted purpose.  However, you may
-only distribute the software according to [Distribution
-License](#distribution-license) and make changes or new works
-based on the software according to [Changes and New Works
-License](#changes-and-new-works-license).
+附加条款
+--------
 
-## Distribution License
+一、商业使用须经授权。将本软件或其修改版、衍生作品用于商业目的——包括出售、出租、捆绑销售，作为
+    收费服务（如装机、定制、代编译）的一部分提供，或以其他方式直接或间接获利——须事先取得版权人
+    的书面授权。版权人在 USER_TERMS.md 中公布的条款，视为对其所列情形的授权。
 
-The licensor grants you an additional copyright license
-to distribute copies of the software.  Your license
-to distribute covers distributing the software with
-changes and new works permitted by [Changes and New Works
-License](#changes-and-new-works-license).
+    未取得授权时，严禁制作、发布或传播本软件的付费版本和盈利版本，包括但不限于：
+    （1）售卖本软件、其源代码、下载资格或激活资格；
+    （2）修改名称、图标、界面或作其他改动后售卖；
+    （3）放进付费下载、会员专享、付费课程、付费社群、付费资源包等付费内容；
+    （4）捆绑广告、推广软件，或借下载引流获利。
 
-## Notices
+二、复用代码须注明原作者。复制、修改或再分发本项目源代码的全部或部分（包括把其中的代码用于其他
+    项目）时，须在显著位置注明原作者 NORMAL-EX 及项目地址 https://github.com/NORMAL-EX/LetRecovery，
+    并保留本许可证与 NOTICE 文件。
 
-You must ensure that anyone who gets a copy of any part of
-the software from you also gets a copy of these terms or the
-URL for them above, as well as copies of any plain-text lines
-beginning with `Required Notice:` that the licensor provided
-with the software.  For example:
+三、严禁发布假冒的 LetRecovery。假冒版本包括但不限于：植入恶意软件、后门、窃密程序、广告或捆绑
+    安装的版本；冒充官方或 LetRecovery 团队名义发布的版本；删除、隐藏或篡改作者、来源、许可证信息
+    的版本。
 
-> Required Notice: Copyright dddffgg
+四、侵权处理。违反上述条款的使用、修改和分发不在本许可证的授权范围内，构成侵权。版权人及其授权的
+    LetRecovery 团队有权：
+    （1）向发布者发出侵权通知。发布者须在通知发出之日起 3 日内删除全部侵权内容，并停止传播；
+    （2）向托管、分发、搜索、支付等平台发出 DMCA 删除通知、著作权侵权通知或恶意软件举报，要求平台
+         在 3 日内下架；
+    （3）公开说明侵权版本的来源和风险，提醒用户不要使用。
+    采取以上措施不影响版权人依法要求停止侵害、赔偿损失等其他权利。
 
-## Changes and New Works License
+五、个人学习、研究及其他非商业使用无需另行授权，但须遵守本附加条款各条及 Apache License 2.0。
 
-The licensor grants you an additional copyright license to
-make changes and new works based on the software for any
-permitted purpose.
+六、本许可证适用于 v1.0.0.1 及之后的版本；此前发布的版本仍适用其发布时的许可证。版权人可以修订附加
+    条款，修订后的文本适用于随附该文本发布的版本。
 
-## Patent License
+七、不授权整合的功能。不得把下列功能整合进本软件，即使只是自行修改、自己使用，或者不以营利为目的：
+    （1）修改机器码（俗称“解码”），即伪造或篡改计算机的硬件标识；
+    （2）用 KMS 等方式盗版激活 Windows 或其他软件；
+    （3）与上述性质相同的其他功能。
+    违反本条的，按第四条处理，并比一般侵权从重。整合后仍保留 LetRecovery 名称的，同时视为损害
+    LetRecovery 的产品名誉，处理更重。
 
-The licensor grants you a patent license for the software that
-covers patent claims the licensor can license, or becomes able
-to license, that you would infringe by using the software.
+示例：2026 年 1 月 30 日，有人未经授权把 LetRecovery.zip 上传到 CSDN 下载频道，标价 69.90 元、
+“限时特惠” 39.90 元出售，截至 2026 年 12 月仍在出售。这类行为违反第一条，属于侵权。截图和举报方法
+见 docs/COPYRIGHT.md。
 
-## Noncommercial Purposes
+说明：附加条款限制了商业使用，因此本许可证整体不属于开放源代码促进会（OSI）定义的开源许可证。
 
-Any noncommercial purpose is a permitted purpose.
 
-## Personal Uses
+Additional Terms
+----------------
 
-Personal use for research, experiment, and testing for
-the benefit of public knowledge, personal study, private
-entertainment, hobby projects, amateur pursuits, or religious
-observance, without any anticipated commercial application,
-is use for a permitted purpose.
+1. Commercial use requires authorization. Using the software or any modified or derivative work for
+   commercial purposes—including selling, renting or bundling it, providing it as part of a paid
+   service (such as computer installation, customization or compilation), or otherwise deriving
+   direct or indirect profit from it—requires prior written authorization from the copyright holder.
+   The terms the copyright holder publishes in USER_TERMS.md constitute authorization for the cases
+   they cover.
 
-## Noncommercial Organizations
+   Without authorization, making, publishing or distributing any paid or for-profit version of the
+   software is strictly prohibited. This includes, but is not limited to:
+   (1) selling the software, its source code, download access or activation;
+   (2) selling it after changing its name, icon or interface, or after any other modification;
+   (3) placing it in paid downloads, members-only areas, paid courses, paid communities, paid
+       resource packs or other paid content;
+   (4) bundling advertising or promoted software, or profiting from download traffic.
 
-Use by any charitable organization, educational institution,
-public research organization, public safety or health
-organization, environmental protection organization,
-or government institution is use for a permitted purpose
-regardless of the source of funding or obligations resulting
-from the funding.
+2. Reusing code requires attribution. When you copy, modify or redistribute all or part of the
+   project's source code (including using parts of it in other projects), you must prominently
+   credit the original author, NORMAL-EX, and the project address
+   https://github.com/NORMAL-EX/LetRecovery, and retain this license and the NOTICE file.
 
-## Fair Use
+3. Publishing counterfeit versions of LetRecovery is strictly prohibited. Counterfeit versions
+   include, but are not limited to: versions carrying malware, backdoors, information stealers,
+   advertising or bundled installers; versions published in the name of the official project or the
+   LetRecovery team; and versions that remove, hide or falsify the author, origin or license
+   information.
 
-You may have "fair use" rights for the software under the
-law. These terms do not limit them.
+4. Enforcement. Use, modification or distribution that violates the terms above is outside the scope
+   of this license and constitutes infringement. The copyright holder and the LetRecovery team it
+   authorizes may:
+   (1) send the publisher an infringement notice. The publisher must remove all infringing content
+       and stop distributing it within 3 days after the notice is sent;
+   (2) send DMCA takedown notices, other copyright notices or malware reports to hosting,
+       distribution, search, payment and other platforms, requesting removal within 3 days;
+   (3) publicly describe the origin and risks of infringing versions to warn users.
+   These measures do not limit any other rights of the copyright holder, including injunctive relief
+   and damages.
 
-## No Other Rights
+5. Personal learning, research and other noncommercial use require no further authorization,
+   provided you comply with all of these additional terms and the Apache License 2.0.
 
-These terms do not allow you to sublicense or transfer any of
-your licenses to anyone else, or prevent the licensor from
-granting licenses to anyone else.  These terms do not imply
-any other licenses.
+6. This license applies to v1.0.0.1 and later. Earlier releases remain under the license they were
+   published with. The copyright holder may revise the additional terms; a revised text applies to
+   the versions released with it.
 
-## Patent Defense
+7. Features that may not be integrated. You may not integrate the following into the software, even
+   if you modify it only for your own use or without seeking profit:
+   (1) spoofing or altering a computer's hardware identifiers;
+   (2) pirated activation of Windows or other software through KMS or similar means;
+   (3) other features of the same kind.
+   A violation is handled under item 4, and more severely than ordinary infringement. If the result
+   still carries the LetRecovery name, it is also treated as damaging the reputation of LetRecovery
+   and is handled more severely still.
 
-If you make any written claim that the software infringes or
-contributes to infringement of any patent, your patent license
-for the software granted under these terms ends immediately. If
-your company makes such a claim, your patent license ends
-immediately for work on behalf of your company.
+Example: On January 30, 2026, someone uploaded LetRecovery.zip to the CSDN download site without
+authorization and sold it for CNY 39.90 (list price CNY 69.90). It was still on sale in December
+2026. This violates item 1 and is an infringement. See docs/COPYRIGHT.md for a screenshot and for how
+to report such cases.
 
-## Violations
+Note: Because the additional terms restrict commercial use, the license as a whole is not an
+open-source license as defined by the Open Source Initiative (OSI).
 
-The first time you are notified in writing that you have
-violated any of these terms, or done anything with the software
-not covered by your licenses, your licenses can nonetheless
-continue if you come into full compliance with these terms,
-and take practical steps to correct past violations, within
-32 days of receiving notice.  Otherwise, all your licenses
-end immediately.
+Third-party components keep their own licenses; see THIRD_PARTY_NOTICES.md and
+docs/THIRD_PARTY_BINARIES.md.
 
-## No Liability
 
-***As far as the law allows, the software comes as is, without
-any warranty or condition, and the licensor will not be liable
-to you for any damages arising out of these terms or the use
-or nature of the software, under any kind of legal claim.***
+================================================================================
 
-## Definitions
+                              Apache License
+                        Version 2.0, January 2004
+                     http://www.apache.org/licenses/
 
-The **licensor** is the individual or entity offering these
-terms, and the **software** is the software the licensor makes
-available under these terms.
+TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
 
-**You** refers to the individual or entity agreeing to these
-terms.
+1. Definitions.
 
-**Your company** is any legal entity, sole proprietorship,
-or other kind of organization that you work for, plus all
-organizations that have control over, are under the control of,
-or are under common control with that organization.  **Control**
-means ownership of substantially all the assets of an entity,
-or the power to direct its management and policies by vote,
-contract, or otherwise.  Control can be direct or indirect.
+   "License" shall mean the terms and conditions for use, reproduction,
+   and distribution as defined by Sections 1 through 9 of this document.
 
-**Your licenses** are all the licenses granted to you for the
-software under these terms.
+   "Licensor" shall mean the copyright owner or entity authorized by
+   the copyright owner that is granting the License.
 
-**Use** means anything you do with the software requiring one
-of your licenses.
+   "Legal Entity" shall mean the union of the acting entity and all
+   other entities that control, are controlled by, or are under common
+   control with that entity. For the purposes of this definition,
+   "control" means (i) the power, direct or indirect, to cause the
+   direction or management of such entity, whether by contract or
+   otherwise, or (ii) ownership of fifty percent (50%) or more of the
+   outstanding shares, or (iii) beneficial ownership of such entity.
 
----
+   "You" (or "Your") shall mean an individual or Legal Entity
+   exercising permissions granted by this License.
 
-Required Notice: Copyright (c) dddffgg
+   "Source" form shall mean the preferred form for making modifications,
+   including but not limited to software source code, documentation
+   source, and configuration files.
+
+   "Object" form shall mean any form resulting from mechanical
+   transformation or translation of a Source form, including but
+   not limited to compiled object code, generated documentation,
+   and conversions to other media types.
+
+   "Work" shall mean the work of authorship, whether in Source or
+   Object form, made available under the License, as indicated by a
+   copyright notice that is included in or attached to the work
+   (an example is provided in the Appendix below).
+
+   "Derivative Works" shall mean any work, whether in Source or Object
+   form, that is based on (or derived from) the Work and for which the
+   editorial revisions, annotations, elaborations, or other modifications
+   represent, as a whole, an original work of authorship. For the purposes
+   of this License, Derivative Works shall not include works that remain
+   separable from, or merely link (or bind by name) to the interfaces of,
+   the Work and Derivative Works thereof.
+
+   "Contribution" shall mean any work of authorship, including
+   the original version of the Work and any modifications or additions
+   to that Work or Derivative Works thereof, that is intentionally
+   submitted to Licensor for inclusion in the Work by the copyright owner
+   or by an individual or Legal Entity authorized to submit on behalf of
+   the copyright owner. For the purposes of this definition, "submitted"
+   means any form of electronic, verbal, or written communication sent
+   to the Licensor or its representatives, including but not limited to
+   communication on electronic mailing lists, source code control systems,
+   and issue tracking systems that are managed by, or on behalf of, the
+   Licensor for the purpose of discussing and improving the Work, but
+   excluding communication that is conspicuously marked or otherwise
+   designated in writing by the copyright owner as "Not a Contribution."
+
+   "Contributor" shall mean Licensor and any individual or Legal Entity
+   on behalf of whom a Contribution has been received by Licensor and
+   subsequently incorporated within the Work.
+
+2. Grant of Copyright License. Subject to the terms and conditions of
+   this License, each Contributor hereby grants to You a perpetual,
+   worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+   copyright license to reproduce, prepare Derivative Works of,
+   publicly display, publicly perform, sublicense, and distribute the
+   Work and such Derivative Works in Source or Object form.
+
+3. Grant of Patent License. Subject to the terms and conditions of
+   this License, each Contributor hereby grants to You a perpetual,
+   worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+   (except as stated in this section) patent license to make, have made,
+   use, offer to sell, sell, import, and otherwise transfer the Work,
+   where such license applies only to those patent claims licensable
+   by such Contributor that are necessarily infringed by their
+   Contribution(s) alone or by combination of their Contribution(s)
+   with the Work to which such Contribution(s) was submitted. If You
+   institute patent litigation against any entity (including a
+   cross-claim or counterclaim in a lawsuit) alleging that the Work
+   or a Contribution incorporated within the Work constitutes direct
+   or contributory patent infringement, then any patent licenses
+   granted to You under this License for that Work shall terminate
+   as of the date such litigation is filed.
+
+4. Redistribution. You may reproduce and distribute copies of the
+   Work or Derivative Works thereof in any medium, with or without
+   modifications, and in Source or Object form, provided that You
+   meet the following conditions:
+
+   (a) You must give any other recipients of the Work or
+       Derivative Works a copy of this License; and
+
+   (b) You must cause any modified files to carry prominent notices
+       stating that You changed the files; and
+
+   (c) You must retain, in the Source form of any Derivative Works
+       that You distribute, all copyright, patent, trademark, and
+       attribution notices from the Source form of the Work,
+       excluding those notices that do not pertain to any part of
+       the Derivative Works; and
+
+   (d) If the Work includes a "NOTICE" text file as part of its
+       distribution, then any Derivative Works that You distribute must
+       include a readable copy of the attribution notices contained
+       within such NOTICE file, excluding those notices that do not
+       pertain to any part of the Derivative Works, in at least one
+       of the following places: within a NOTICE text file distributed
+       as part of the Derivative Works; within the Source form or
+       documentation, if provided along with the Derivative Works; or,
+       within a display generated by the Derivative Works, if and
+       wherever such third-party notices normally appear. The contents
+       of the NOTICE file are for informational purposes only and
+       do not modify the License. You may add Your own attribution
+       notices within Derivative Works that You distribute, alongside
+       or as an addendum to the NOTICE text from the Work, provided
+       that such additional attribution notices cannot be construed
+       as modifying the License.
+
+   You may add Your own copyright statement to Your modifications and
+   may provide additional or different license terms and conditions
+   for use, reproduction, or distribution of Your modifications, or
+   for any such Derivative Works as a whole, provided Your use,
+   reproduction, and distribution of the Work otherwise complies with
+   the conditions stated in this License.
+
+5. Submission of Contributions. Unless You explicitly state otherwise,
+   any Contribution intentionally submitted for inclusion in the Work
+   by You to the Licensor shall be under the terms and conditions of
+   this License, without any additional terms or conditions.
+   Notwithstanding the above, nothing herein shall supersede or modify
+   the terms of any separate license agreement you may have executed
+   with Licensor regarding such Contributions.
+
+6. Trademarks. This License does not grant permission to use the trade
+   names, trademarks, service marks, or product names of the Licensor,
+   except as required for reasonable and customary use in describing the
+   origin of the Work and reproducing the content of the NOTICE file.
+
+7. Disclaimer of Warranty. Unless required by applicable law or
+   agreed to in writing, Licensor provides the Work (and each
+   Contributor provides its Contributions) on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+   implied, including, without limitation, any warranties or conditions
+   of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
+   PARTICULAR PURPOSE. You are solely responsible for determining the
+   appropriateness of using or redistributing the Work and assume any
+   risks associated with Your exercise of permissions under this License.
+
+8. Limitation of Liability. In no event and under no legal theory,
+   whether in tort (including negligence), contract, or otherwise,
+   unless required by applicable law (such as deliberate and grossly
+   negligent acts) or agreed to in writing, shall any Contributor be
+   liable to You for damages, including any direct, indirect, special,
+   incidental, or consequential damages of any character arising as a
+   result of this License or out of the use or inability to use the
+   Work (including but not limited to damages for loss of goodwill,
+   work stoppage, computer failure or malfunction, or any and all
+   other commercial damages or losses), even if such Contributor
+   has been advised of the possibility of such damages.
+
+9. Accepting Warranty or Additional Liability. While redistributing
+   the Work or Derivative Works thereof, You may choose to offer,
+   and charge a fee for, acceptance of support, warranty, indemnity,
+   or other liability obligations and/or rights consistent with this
+   License. However, in accepting such obligations, You may act only
+   on Your own behalf and on Your sole responsibility, not on behalf
+   of any other Contributor, and only if You agree to indemnify,
+   defend, and hold each Contributor harmless for any liability
+   incurred by, or claims asserted against, such Contributor by reason
+   of your accepting any such warranty or additional liability.
+
+END OF TERMS AND CONDITIONS

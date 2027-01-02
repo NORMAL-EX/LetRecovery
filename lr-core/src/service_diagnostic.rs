@@ -1,3 +1,4 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! Read-only SCM diagnostics for explaining supported Windows operations that fail after a
 //! component-removal image deleted or disabled an operating-system service.
 
@@ -87,11 +88,11 @@ pub fn explain_shrink_not_supported(
     }
     let detail = match availability {
         ServiceAvailability::Missing => {
-            "系统中未找到“优化驱动器”(defragsvc)服务，可能被精简系统删除"
+            "系统中未找到“优化驱动器”（defragsvc）服务，可能被精简系统删除"
         }
-        ServiceAvailability::Disabled => "“优化驱动器”(defragsvc)服务已被禁用",
+        ServiceAvailability::Disabled => "“优化驱动器”（defragsvc）服务已被禁用",
         ServiceAvailability::Present | ServiceAvailability::Unknown => {
-            "请检查“优化驱动器”(defragsvc)服务是否被精简或禁用"
+            "请检查“优化驱动器”（defragsvc）服务是否被精简或禁用"
         }
     };
     Some(format!(

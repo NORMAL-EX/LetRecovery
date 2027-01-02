@@ -1,3 +1,4 @@
+# LetRecovery (c) 2026-present LetRecovery Team (Cloud-PE Dev.). License: Apache 2.0 with additional terms, see LICENSE.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
@@ -9,6 +10,8 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+# Date versions (v2026.11.14) and four-part versions from VERSION (v1.0.0.1).
+$versionPattern = '^v\d{1,5}(?:\.\d{1,5}){2,3}(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?$'
 $tag = $ReleaseTag.Trim()
 if ([string]::IsNullOrWhiteSpace($tag)) {
     throw "Release tag must not be empty"
@@ -20,7 +23,7 @@ $version = if ($tag.StartsWith("v", [StringComparison]::OrdinalIgnoreCase)) {
     "v" + $tag
 }
 
-if ($version -notmatch '^v\d{4}\.\d{1,2}\.\d{1,2}(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?$') {
+if ($version -notmatch $versionPattern) {
     throw "Release tag cannot be used as a website version: $ReleaseTag"
 }
 
@@ -33,7 +36,7 @@ $currentDocument = Get-Content -Raw -Encoding UTF8 -LiteralPath $resolvedPath | 
 if ($null -eq $currentDocument.version -or $currentDocument.version -isnot [string]) {
     throw "Website version file must contain a string property named 'version'"
 }
-if ([string]$currentDocument.version -notmatch '^v\d{4}\.\d{1,2}\.\d{1,2}(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?$') {
+if ([string]$currentDocument.version -notmatch $versionPattern) {
     throw "Website version file contains an invalid version: $($currentDocument.version)"
 }
 

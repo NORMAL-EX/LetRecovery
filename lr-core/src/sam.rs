@@ -1,3 +1,4 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! 离线 SAM 账户操作（两端共享）：清除指定账户密码、启用被禁用账户。
 //!
 //! 通过共享 Win32 注册表边界挂载离线 SAM 配置单元，按 chntpw 思路把目标账户

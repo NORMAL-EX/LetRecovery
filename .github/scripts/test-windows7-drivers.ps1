@@ -1,3 +1,4 @@
+# LetRecovery (c) 2026-present LetRecovery Team (Cloud-PE Dev.). License: Apache 2.0 with additional terms, see LICENSE.
 param(
     [Parameter(Mandatory = $true)][string]$Root,
     [string]$LockFile = "docs\WINDOWS7_DRIVERS.lock.json",

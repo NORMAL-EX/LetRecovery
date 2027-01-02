@@ -1,0 +1,1898 @@
+diff -ruN a/crates/fluent/src/app/combo.rs b/crates/fluent/src/app/combo.rs
+--- a/crates/fluent/src/app/combo.rs	2026-12-31 23:10:34.381363135 +0000
++++ b/crates/fluent/src/app/combo.rs	2026-12-31 23:10:34.433352649 +0000
+@@ -1,6 +1,7 @@
+ //! 带下拉列表的输入框（`Ui::combo`）：平时就是一个普通的输入框——外观、内边距、右键菜单、输入法都是 TextBox 的；有焦点时右侧
+ //! 原来放清除按钮（×）的地方是展开按钮（˅），点它开合列表，不动文字。点一下输入框，下面弹出列表，默认选中当前这一项（没有就选第一项）。列表是 ComboBox 的浮层（选中指示条、
+-//! 展开动画、亚克力底、滚动都相同），右侧可以带次要文字。
++//! 展开动画、亚克力底、滚动都相同），右侧可以带次要文字。大小和位置照 Windows 资源管理器地址栏的下拉列表：紧贴输入框、和它一样宽，
++//! 放不下的文字省略中间一段，多了就滚动。条目还在陆续找出来时，最下面可以有一行带转圈的说明（`footer`）。
+ //!
+ //! 值只在这几个时候更新（`changed()` 为真）：从列表里选了一项、按回车、离开输入框。规则：
+ //! - 点输入框：放好插入点并打开列表；开始打字就收起列表，按 ↓、↑ 或 F4 重新打开；
+@@ -34,6 +35,7 @@
+         let mut cb = ComboBox::new(None, "", &[]);
+         cb.no_close_anim = true;
+         cb.below = true;
++        cb.attach = true;
+         let mut input = InputW::new(text);
+         input.t.drop_button = true;
+         ComboW { input, cb, value: text.to_string(), moved: false, pressed: false, changed: false }
+@@ -45,7 +47,7 @@
+             let keep = self.cb.selected_text().map(|t| t.to_string());
+             self.cb.items = items.iter().map(|s| s.as_ref().to_string()).collect();
+             self.cb.selected = keep.and_then(|t| self.cb.items.iter().position(|x| *x == t)).or(if self.cb.items.is_empty() { None } else { Some(0) });
+-            if self.cb.items.is_empty() { self.cb.close_now(0.0); }
++            if self.cb.items.is_empty() && self.cb.foot.is_none() { self.cb.close_now(0.0); }
+         }
+         if self.cb.notes.as_slice() != notes { self.cb.notes = notes.to_vec(); }
+     }
+@@ -55,8 +57,8 @@
+     /// 列表里现在选中的一项
+     pub fn highlighted(&self) -> Option<usize> { self.cb.highlight().or(self.cb.selected) }
+     fn open(&mut self, now: f64) {
+-        if self.cb.items.is_empty() || self.cb.is_open() { return; }
+-        self.cb.selected = Some(self.find().unwrap_or(0));
++        if self.cb.is_open() { return; }
++        self.cb.selected = self.find().or(if self.cb.items.is_empty() { None } else { Some(0) });
+         self.moved = false;
+         self.cb.open_now(now, false);
+     }
+@@ -103,6 +105,7 @@
+     fn bounds(&self) -> Rect { self.input.bounds() }
+     fn paint(&mut self, cv: &mut Canvas, cx: &Ctx) { self.input.paint(cv, cx) }
+     fn vis(&self, v: &mut V, cx: &Ctx) { self.input.vis(v, cx); }
++    fn update_layers(&mut self, _cx: &Ctx) { self.input.t.joined = self.cb.joined(); }
+     fn animating(&self, now: f64) -> bool { self.input.animating(now) || self.cb.popup_animating(now) }
+     fn pre_frame(&mut self, now: f64) -> bool { self.cb.tick_close(now, true); false }
+     fn input(&mut self, e: &Input, cx: &Ctx, host: &Host) -> bool {
+@@ -198,6 +201,15 @@
+     }
+ }
+ impl<'u, 'a> Resp<'u, 'a, ComboW> {
++    /// 列表最下面的一行说明（文字已经翻译好）；`busy` 时前面有个转圈，例如还在陆续找条目。None 不显示
++    pub fn footer(mut self, note: Option<(&str, bool)>) -> Self {
++        if let Some(w) = self.w() {
++            let same = match (&w.cb.foot, note) { (Some((a, x)), Some((b, y))) => a == b && *x == y, (None, None) => true, _ => false };
++            if !same { w.cb.foot = note.map(|(t, busy)| (t.to_string(), busy)); }
++            if w.cb.foot.is_none() && w.cb.items.is_empty() { w.cb.close_now(0.0); }
++        }
++        self
++    }
+     /// 没有文字时的提示（自动翻译）
+     pub fn placeholder(mut self, t: &str) -> Self { let t = crate::i18n::tr(t); if let Some(w) = self.w() { if w.input.t.placeholder != t { w.input.t.placeholder = t; } } self }
+ }
+@@ -289,6 +301,49 @@
+         assert!(commits.borrow().is_empty());
+     }
+ 
++    /// 照资源管理器地址栏：列表紧贴输入框、和它一样宽，长路径不会把它撑宽
++    #[test]
++    fn the_list_is_as_wide_as_the_box_however_long_the_items_are() {
++        let long = format!("E:\\{}\\install.wim", "很长的文件夹\\".repeat(20));
++        let busy = Rc::new(RefCell::new(true));
++        let flag = busy.clone();
++        let app = App::new("t").page("t", '\0', move |ui, s: &mut Demo| {
++            let items: Vec<&str> = if *flag.borrow() { vec![] } else { vec![&long, "D:\\a.iso"] };
++            let _ = ui.combo(&mut s.text, &items, &["Windows 11 · 5 GB".to_string()]).footer(flag.borrow().then_some(("正在查找", true))).width(400.0);
++        });
++        let (cfg, build) = app.into_parts(Demo { text: String::new(), commits: Default::default() });
++        let mut h = Headless::new(cfg, build, 900.0, 600.0, 1.0, Theme::Light, crate::text::Fonts::load(None));
++        h.settle(0.2);
++        // 一个都没有时也能点开，看到正在查找
++        click_box(&mut h);
++        let r = combo(&mut h).rect();
++        let p = combo(&mut h).cb.popup_shown();
++        assert!(combo(&mut h).is_open() && p.h > 30.0 && p.h < 60.0, "{p:?}");
++        assert_eq!((p.x, p.w, p.y), (r.x, r.w, r.bottom()));
++        *busy.borrow_mut() = false;
++        h.root.invalidate_all();
++        h.settle(0.2);
++        click_box(&mut h);
++        let p = combo(&mut h).cb.popup_shown();
++        assert_eq!((p.x, p.w, p.y), (r.x, r.w, r.bottom()));
++    }
++
++    #[test]
++    fn long_paths_lose_their_middle_first() {
++        use crate::app::draw::middle_ellipsis;
++        let fit = |text: &str, most: usize| middle_ellipsis(text, &|t| t.chars().count() <= most);
++        let path = r"E:\main\work\artifacts\pkg\bin\install.wim";
++        assert_eq!(fit(path, 100), path);
++        assert_eq!(fit(path, 36), r"E:\main\work\…\pkg\bin\install.wim");
++        assert_eq!(fit(path, 20), r"E:\…\bin\install.wim");
++        assert_eq!(fit(path, 16), r"E:\…\install.wim");
++        // 文件名自己就放不下：两头都留，扩展名还在
++        let name = fit(r"E:\镜像\zh-cn_windows_10_business_editions_x64.iso", 20);
++        assert!(name.starts_with(r"…\zh-cn") && name.ends_with("x64.iso") && name.chars().count() <= 20, "{name}");
++        assert_eq!(fit("abcdefghij", 5), "ab…ij");
++        assert_eq!(fit("ab", 0), "…");
++    }
++
+     #[test]
+     fn clicking_an_item_picks_it_and_clicking_elsewhere_only_closes() {
+         let (mut h, commits) = harness("");
+diff -ruN a/crates/fluent/src/app/draw.rs b/crates/fluent/src/app/draw.rs
+--- a/crates/fluent/src/app/draw.rs	2026-12-31 23:10:34.381674024 +0000
++++ b/crates/fluent/src/app/draw.rs	2026-12-31 23:10:34.433968996 +0000
+@@ -193,6 +193,36 @@
+     cx.fonts.draw(cv, &ell, lr(x, sc) + w, lr(top + asc, sc), argb, None);
+     true
+ }
++/// 放不下时省略中间一段：路径从中间去掉几级文件夹，盘符和文件名都留着（`E:\\…\\pe\\boot.wim`）；还放不下、或者不是路径的，去掉中间几个字。
++/// `fits` 判断一段文字放不放得下
++pub fn middle_ellipsis(text: &str, fits: &dyn Fn(&str) -> bool) -> String {
++    if fits(text) { return text.to_string(); }
++    let parts: Vec<&str> = text.split('\\').collect();
++    let mut rest = text;
++    let mut lead = "";
++    if parts.len() > 2 {
++        let inner = parts.len() - 2;
++        for cut in 1..=inner {
++            // 去掉的几级尽量居中
++            let from = 1 + (inner - cut) / 2;
++            let t = format!("{}\\…\\{}", parts[..from].join("\\"), parts[from + cut..].join("\\"));
++            if fits(&t) { return t; }
++        }
++        rest = parts[parts.len() - 1];
++        lead = "…\\";
++    }
++    let chars: Vec<char> = rest.chars().collect();
++    let make = |keep: usize| -> String {
++        // 后半多留一点，扩展名和版本号都在后面
++        let tail = keep.div_ceil(2);
++        let head: String = chars[..keep - tail].iter().collect();
++        let end: String = chars[chars.len() - tail..].iter().collect();
++        format!("{lead}{head}…{end}")
++    };
++    let (mut low, mut high) = (0, chars.len().saturating_sub(1));
++    while low < high { let mid = (low + high).div_ceil(2); if fits(&make(mid)) { low = mid; } else { high = mid - 1; } }
++    make(low)
++}
+ /// 多行折行文字：返回 (宽, 高)；cv = None 时只测量
+ pub fn wrapped(cv: Option<&mut Canvas>, cx: &Ctx, s: &str, x: f32, y: f32, max_w: f32, size: f32, weight: u16, argb: u32) -> (f32, f32) {
+     let lines = cx.fonts.wrap(s, size, weight, max_w.max(1.0));
+diff -ruN a/crates/fluent/src/app/root.rs b/crates/fluent/src/app/root.rs
+--- a/crates/fluent/src/app/root.rs	2026-12-31 23:10:34.395234204 +0000
++++ b/crates/fluent/src/app/root.rs	2026-12-31 23:10:34.432230396 +0000
+@@ -43,9 +43,13 @@
+ struct Dlg { id: Id, d: crate::dialog::Dialog, result: Option<u8>, cv: Option<Canvas>, key: u64, body: Option<Id>, nodes: Vec<Id>, prev_focus: Option<Id>, keep: [bool; 3], body_cv: Option<Canvas>, body_key: u64,
+     /// LetRecovery 补丁 0005：内容里各控件上一帧的指纹与范围（相对内容层）、面板自己的指纹，用来只重画变了的那几块；弹出动画是否已开始计时
+     parts: FxMap<Id, (u64, Rect)>, panel_key: u64, started: bool }
+-/// 通知：弹出面（亚克力 + 弹出面描边 + OverlayCornerRadius，不画阴影），内容按 WinUI InfoBar 排版（infobar.rs：两层字形图标、
+-/// 标题 + 消息的 InfoBarPanel 排列、InfoBarCloseButtonStyle 关闭按钮），不画 InfoBar 的严重性底色与卡片边框（见 paint_toast）
+-struct Toast { ib: crate::infobar::InfoBar, sev: Severity, lid: u32, t0: f64, until: f64, closing: Option<f64>, cv: Option<Canvas>, key: u64, w: f32, h: f32, hover: bool, y: f32, moving: bool, acr: Option<(u64, tiny_skia::Pixmap)> }
++/// 通知：页面标题下面的一条 InfoBar（ui.toast，LetRecovery 补丁 0007）。它占着位置，内容往下让，所以不遮东西，滚动时也一直看得见；
++/// 有对话框时放到窗口最上面。同时只显示最新的一条
++struct Toast { ib: crate::infobar::InfoBar, sev: Severity, lid: u32, t0: f64, until: f64, closing: Option<f64>, cv: Option<Canvas>, key: u64, w: f32, h: f32, hover: bool, x: f32, y: f32, over: bool }
++/// 信息栏展开、收起用的时间；内容自己上面有留白，往上收一点
++const BAR_OPENS: f64 = 0.22;
++const BAR_CLOSES: f64 = 0.16;
++const BAR_GAP: f32 = -6.0;
+ #[derive(Default)]
+ struct Touch { active: bool, start: (f32, f32), last: (f32, f32), t0: f64, mode: u8, target: Option<Id>, samples: Vec<(f64, f32, f32)>, long: bool, pan_node: Option<Id> }
+ struct Kinetic { vx: f32, vy: f32, t: f64, node: Option<Id> }
+@@ -63,6 +67,8 @@
+     pub palette: Palette,
+     /// 窗口背景透明（云母透出）
+     pub transparent: bool,
++    /// 没有导航、又自绘标题栏的单页窗口：内容和标题栏同一层底色，看不出分界（和 Windows 的“应用安装程序”一样，LetRecovery 补丁 0007）
++    seamless: bool,
+     need_build: bool,
+     need_layout: bool,
+     i18n_gen: u64,
+@@ -138,6 +144,12 @@
+     pub is_kid: bool,
+     /// 主窗口是否显示（ui.set_window_visible）
+     pub visible: bool,
++    /// 关窗时只是藏起来（ui.set_close_hides）
++    pub close_hides: bool,
++    /// 子窗口：内容四周的边距、高度是否跟着内容走、内容现在的高度（WindowCfg::padding、fit_height）
++    pub(crate) pad: Option<f32>,
++    pub(crate) fits: bool,
++    pub(crate) fit_h: f32,
+     last_dark: bool,
+     /// 上一帧结束时还有动画在进行（保证动画结束后再画一帧终态）
+     anim_tail: bool,
+@@ -171,16 +183,17 @@
+ impl Root {
+     pub fn new(cfg: AppCfg, build: Box<dyn FnMut(&mut Ui, usize)>, system_theme: Theme, palette: Palette, transparent: bool) -> Root {
+         let nav = if cfg.nav { Some(Self::make_nav(&cfg.pages, &cfg.footer)) } else { None };
++        let seamless = !cfg.nav && cfg.title_bar.is_some();
+         Root {
+             core: Core::new(), build, title: cfg.title, pages: cfg.pages, footer: cfg.footer, nav, page: 0,
+-            theme_mode: cfg.theme, system_theme, palette, transparent, need_build: true, need_layout: true, i18n_gen: 0,
++            theme_mode: cfg.theme, system_theme, palette, transparent, seamless, need_build: true, need_layout: true, i18n_gen: 0,
+             win: (1.0, 1.0), px: (1, 1), scale: 1.0, viewport: Rect::default(), extent: (0.0, 0.0), scroll: 0.0, shift: 0.0, smooth: None, kinetic: None,
+             page_org: (0.0, 0.0), vbar: ScrollBar::new(true), under: Canvas::new(1, 1, 1.0), over: Canvas::new(1, 1, 1.0), page_cv: Canvas::new(1, 1, 1.0),
+             page_top: 0.0, page_band: (0.0, 0.0), page_valid: false, last_layout_w: -1.0, prev: FxMap::default(), prev_nav: None, under_px: (0, 0), prev_under_static: 0, prev_bar: 0, uo_full: true, over_map: (true, 0, 0, 0), order: Vec::new(),
+             hover: None, capture: None, focus: None, kbd: false, nav_cap: false, bar_cap: false, pops: FxMap::default(), shadows: FxMap::default(), shadow_next: 1, shadow_scale: 0.0,
+             tip: Tip { node: None, since: 0.0, text: String::new(), anchor: Rect::default(), at: (0.0, 0.0), shown: None, hide: None, cv: None, key: 0, panel: Rect::default(), touch: false },
+             dlg: None, ctx: None, ctx_diag: String::new(), sub_lids: FxMap::default(), dlg_result: None, toasts: Vec::new(), touch: Touch::default(), host: Host::none(), refresh_at: None, proxy: None, prev_draws: Vec::new(),
+-            mouse: (-1.0, -1.0), cursor: 0, quit: false, new_title: None, closable: true, new_size: None, title_ovr: None, kids: Default::default(), is_kid: false, visible: true, last_dark: false, anim_tail: false, history: Vec::new(), page_back: None, back_pending: false, hidden: Vec::new(), nav_locked: false, prof: [0.0; 4], crumbs: Vec::new(), crumb_pending: None, inert_ids: FxMap::default(), stats: Stats::default(),
++            mouse: (-1.0, -1.0), cursor: 0, quit: false, new_title: None, closable: true, new_size: None, title_ovr: None, kids: Default::default(), is_kid: false, visible: true, close_hides: false, pad: None, fits: false, fit_h: 0.0, last_dark: false, anim_tail: false, history: Vec::new(), page_back: None, back_pending: false, hidden: Vec::new(), nav_locked: false, prof: [0.0; 4], crumbs: Vec::new(), crumb_pending: None, inert_ids: FxMap::default(), stats: Stats::default(),
+         }
+     }
+     fn make_nav(pages: &[PageDef], footer: &[PageDef]) -> NavView {
+@@ -276,7 +289,7 @@
+         v.push(("shadows".into(), self.shadows.values().map(|(_, s)| b(&s.cv)).sum()));
+         v.push(("tooltip/dialog/menu/toasts".into(), self.tip.cv.as_ref().map(b).unwrap_or(0) + self.dlg.as_ref().and_then(|d| d.cv.as_ref()).map(b).unwrap_or(0)
+             + self.ctx.as_ref().map(|m| m.cv.as_ref().map(b).unwrap_or(0) + m.acr.as_ref().map(|a| a.1.data().len()).unwrap_or(0)).unwrap_or(0)
+-            + self.toasts.iter().map(|t| t.cv.as_ref().map(b).unwrap_or(0) + t.acr.as_ref().map(|a| a.1.data().len()).unwrap_or(0)).sum::<usize>()));
++            + self.toasts.iter().map(|t| t.cv.as_ref().map(b).unwrap_or(0)).sum::<usize>()));
+         v.push(("control layers".into(), self.order.iter().filter_map(|id| self.core.get(*id)).map(|n| n.w.comp_layers().iter().map(|l| b(&l.cv)).sum::<usize>()).sum()));
+         v
+     }
+@@ -299,6 +312,12 @@
+         d.d.buttons.iter().map(|(b, id)| (*id, Rect::new(b.rect.x + p.x, b.rect.y + p.y, b.rect.w, b.rect.h), b.enabled, b.focused)).collect()
+     }
+     /// 提示当前是否可见（测试 / 诊断用）
++    /// 用户要关主窗口（平台层的 WM_CLOSE）：true = 真的关掉，false = 不关（被禁止，或者只是藏起来、应用接着运行）
++    pub fn close_request(&mut self) -> bool {
++        if !self.closable { return false; }
++        if self.close_hides { self.visible = false; self.need_build = true; return false; }
++        true
++    }
+     pub fn tip_visible(&self) -> bool { self.tip.shown.is_some() && self.tip.hide.is_none() }
+     pub fn page_title(&self) -> String {
+         let all: Vec<&PageDef> = self.pages.iter().chain(self.footer.iter()).collect();
+@@ -342,12 +361,12 @@
+             let mut mk = || -> Box<dyn Control> { Box::new(Panel::new(Deco::None)) };
+             let (n, _) = self.core.ensure(root, root, &mut mk, &|c| c.as_any().is::<Panel>());
+             // LetRecovery：页眉与内容之间留出 24（原为 4），左边距与页眉对齐（crate::nav::PAGE_PAD_LEFT）
+-            let pad = if self.nav.is_some() { [crate::nav::PAGE_PAD_LEFT, 24.0, 36.0, 36.0] } else { [24.0, 20.0, 24.0, 24.0] };
++            let pad = if self.nav.is_some() { [crate::nav::PAGE_PAD_LEFT, 24.0, 36.0, 36.0] } else { self.pad.map_or([24.0, 20.0, 24.0, 24.0], |p| [p; 4]) };
+             let c = Cont { kind: Kind::Column, gap: 12.0, row_gap: 12.0, pad, align: Align::Start, justify: Align::Start };
+             if n.cont.as_ref() != Some(&c) { n.cont = Some(c); }
+             n.lp = Lp { fill: true, ..Lp::default() };
+         }
+-        let snap = Snapshot { hover: self.hover, focus: self.focus, page: self.page, dark: self.theme() == Theme::Dark, now: cx.now, proxy: self.proxy.clone(),
++        let snap = Snapshot { visible: self.visible, hover: self.hover, focus: self.focus, page: self.page, dark: self.theme() == Theme::Dark, now: cx.now, proxy: self.proxy.clone(),
+             dialog: self.dlg.as_ref().filter(|d| d.result.is_none()).map(|d| d.id), dialog_result: self.dlg_result.take(), theme_mode: self.theme_mode, back: std::mem::take(&mut self.back_pending), crumb: self.crumb_pending.take() };
+         let mut reqs = Requests::default();
+         {
+@@ -365,10 +384,11 @@
+     }
+     fn apply(&mut self, r: Requests, cx: &Ctx) {
+         for (t, m, sev, dur) in r.toasts {
+-            if self.toasts.len() >= 5 { self.toasts.remove(0); }
+-            // 每条通知一个固定层号（不按下标）：前面的通知消失后下标会变，显卡端按层号缓存位图，按下标会显示成别的通知
+-            let lid = (0..64u32).map(|k| TOAST_LAYER + k).find(|l| !self.toasts.iter().any(|t| t.lid == *l)).unwrap_or(TOAST_LAYER);
+-            self.toasts.push(Toast { ib: crate::infobar::InfoBar::new(&tr(&t), &tr(&m), sev.legacy(), 360.0), sev, lid, t0: cx.now, until: cx.now + dur, closing: None, cv: None, key: 0, w: 0.0, h: 0.0, hover: false, y: -1.0, moving: false, acr: None });
++            // 只留最新的一条：正显示着的话直接换内容，不重新展开一次
++            let open = self.toasts.iter().any(|t| t.closing.is_none());
++            self.toasts.clear();
++            let t0 = if open { cx.now - BAR_OPENS } else { cx.now };
++            self.toasts.push(Toast { ib: crate::infobar::InfoBar::new(&tr(&t), &tr(&m), sev.legacy(), 360.0), sev, lid: TOAST_LAYER, t0, until: cx.now + dur, closing: None, cv: None, key: 0, w: 0.0, h: 0.0, hover: false, x: 0.0, y: 0.0, over: false });
+         }
+         // 只作废一次：同步 last_dark，下一帧开头的深浅色检查就不会再整窗重画一遍（以前切主题会连着整窗重画两帧）
+         if let Some(t) = r.theme { if t != self.theme_mode { self.theme_mode = t; self.last_dark = self.theme() == Theme::Dark; self.invalidate_all(); } }
+@@ -404,7 +424,9 @@
+         if let Some(t) = r.title { self.new_title = Some(t); }
+         if r.quit { self.quit = true; }
+         if let Some(c) = r.closable { self.closable = c; }
+-        if let Some(v) = r.window_visible { if !self.is_kid { self.visible = v; } }
++        if let Some(h) = r.close_hides { self.close_hides = h; }
++        // 应用下一次构建时才知道自己又显示（或藏起来）了，所以变了就再构建一次
++        if let Some(v) = r.window_visible { if !self.is_kid && self.visible != v { self.visible = v; self.need_build = true; } }
+         self.title_ovr = r.page_title;
+         self.crumbs = r.breadcrumb.unwrap_or_default();
+         self.page_back = r.page_back;
+@@ -467,6 +489,8 @@
+         let (_, h) = self.core.measure(root, w, cx);
+         self.core.arrange(root, Rect::new(0.0, 0.0, w, h), cx);
+         self.extent = (w, h);
++        // 高度跟着内容走的子窗口：内容高度变了，让主窗口再构建一次把窗口改成这么高
++        if self.fits && (h - self.fit_h).abs() > 0.5 { self.fit_h = h; self.need_build = true; }
+         self.last_layout_w = w;
+         self.need_layout = false;
+         self.order.clear();
+@@ -488,6 +512,30 @@
+             self.viewport = Rect::new(0.0, 0.0, self.win.0, self.win.1);
+             self.shift = 0.0;
+         }
++        self.place_bar(cx);
++    }
++    /// 信息栏现在在哪里；内容的可视区从它下面开始
++    fn place_bar(&mut self, cx: &Ctx) {
++        let (win, vp, now) = (self.win, self.viewport, cx.now);
++        let nav = self.nav.is_some();
++        let over = self.dlg.is_some();
++        for t in &mut self.toasts { if t.closing.is_none() && now >= t.until && !t.hover { t.closing = Some(now); } }
++        self.toasts.retain(|t| t.closing.map(|c| now - c < BAR_CLOSES).unwrap_or(true));
++        let Some(t) = self.toasts.last_mut() else { return };
++        let (left, right) = if over { ((win.0 - 560.0).max(64.0) * 0.5, (win.0 - 560.0).max(64.0) * 0.5) } else if nav { (vp.x + crate::nav::PAGE_PAD_LEFT, 36.0) } else { (vp.x + 24.0, 24.0) };
++        let w = lr((win.0 - left - right).max(200.0), cx.scale);
++        if (t.ib.width - w).abs() > 0.01 { t.ib.width = w; }
++        let (_, h) = t.ib.measure(cx);
++        let part = match t.closing { Some(c) => 1.0 - ((now - c) / BAR_CLOSES).clamp(0.0, 1.0), None => ((now - t.t0) / BAR_OPENS).clamp(0.0, 1.0) } as f32;
++        let part = crate::anim::bezier_ease([0.0, 0.0, 0.0, 1.0], part);
++        let top = if over { 48.0 } else { vp.y + if nav { 14.0 } else { 8.0 } };
++        (t.x, t.w, t.h, t.over) = (left, w, h, over);
++        // 从上面滑下来
++        t.y = lr(top - (1.0 - part) * (h * 0.5), cx.scale);
++        if !over {
++            let taken = lr((h + BAR_GAP + if nav { 14.0 } else { 8.0 }) * part, cx.scale).min(vp.h);
++            self.viewport = Rect::new(vp.x, vp.y + taken, vp.w, vp.h - taken);
++        }
+     }
+     pub fn max_scroll(&self) -> f32 { (self.extent.1 - self.viewport.h).max(0.0) }
+     fn step_scroll(&mut self, cx: &Ctx) {
+@@ -843,14 +891,22 @@
+             self.stats.page_px += (w * ph) as u64;
+             out.dirty.push((LayerId::Page, [0, y0, w as i32, y1]));
+         }
++        // 颜色过渡在画的时候才开始计时，而要不要重画是在画之前判断的：开始过渡以后隔了很久才出下一帧（窗口藏着、电脑卡了一下），
++        // 过渡已经结束，指纹和开始前一样，就会停在旧颜色上。所以画完还在动的，下一帧一定重画（LetRecovery 补丁 0007）
++        for id in &self.order {
++            if let (Some(n), Some(p)) = (self.core.nodes.get(id), self.prev.get_mut(id)) { if n.w.animating(cx.now) { p.0 = !p.0; } }
++        }
+     }
++    /// 底层某个像素的不透明度（测试用）
++    #[cfg(test)]
++    pub(crate) fn under_pixel(&self, x: u32, y: u32) -> u8 { self.under.pm.pixel(x, y).map_or(0, |p| p.alpha()) }
+     /// 底层：内容区（ContentGrid 背景 / 边框 + Header），按未平移的位置画；窗格开合时内容区的 TranslateX 在合成时做。
+     /// 窗口底色不在层里（不透明时由合成列表开头的纯色填充给出），所以这一层在动画中不用重画
+     fn paint_under(&mut self, sc: &mut Canvas, cx: &Ctx) {
+         sc.clear(0);
+         if let Some(nav) = &mut self.nav {
+             nav.paint_content(sc, cx);
+-        } else if self.transparent {
++        } else if self.transparent && !self.seamless {
+             // 单页 + 云母：内容区铺一层 LayerFill（与 NavigationView 内容区一致）
+             let c = draw::col(cx, "LayerFillColorDefaultBrush", 0x80FFFFFF);
+             draw::fill_rect(sc, Rect::new(0.0, 0.0, self.win.0, self.win.1), c);
+@@ -1214,7 +1270,7 @@
+         let can_paste = (self.host.clip_get)().map(|t| !t.is_empty()).unwrap_or(false);
+         let (ox, oy) = self.org_of(node);
+         let Some(w) = self.core.nodes.get_mut(&node).and_then(|n| super::widgets::text_input_mut(n.w.as_mut())) else { return false };
+-        if let Some((x, _)) = at { w.t.context_click(cx, x - ox); }
++        if let Some((x, y)) = at { w.t.context_click(cx, x - ox, y - oy); }
+         use crate::menu::Cmd;
+         let t = &w.t;
+         let mut cmds = Vec::new();
+@@ -1518,7 +1574,21 @@
+             d.cv = Some(cv); d.key = key; d.panel_key = panel_key;
+             out.dirty.push((LayerId::Pop(DLG_LAYER), [0, 0, w as i32, h as i32]));
+         }
+-        if !frozen { d.parts = parts; }
++        if !frozen {
++            d.parts = parts;
++            // 同 update_page：画完还在动的，下一帧一定重画
++            let bar = d.d.buttons.iter().any(|(b, _)| b.animating(cx.now));
++            let mut inside = false;
++            for id in &d.nodes {
++                if self.core.get(*id).is_some_and(|n| n.w.animating(cx.now)) {
++                    inside = true;
++                    if let Some(p) = d.parts.get_mut(id) { p.0 = !p.0; }
++                }
++            }
++            if bar { d.panel_key = !d.panel_key; }
++            if inside { d.body_key = !d.body_key; }
++            if bar || inside { d.key = !d.key; }
++        }
+         let smoke = draw::col(cx, "ContentDialogSmokeFill", 0x4D000000);
+         let smoke = if smoke >> 24 == 0 { 0x4D000000 } else { smoke };
+         draws.push(Draw { layer: LayerId::Pop(DLG_LAYER), src: [0, 0, 1, 1], dst: [0.0, 0.0, self.px.0 as f32, self.px.1 as f32], opacity: op, clip: None, fill: Some(smoke) });
+@@ -1533,72 +1603,27 @@
+ 
+     // ── 通知 ─────────────────────────────────────────────
+     fn update_toasts(&mut self, cx: &Ctx, out: &mut FrameOut, draws: &mut Vec<Draw>) {
+-        let now = cx.now;
+-        let s = cx.scale;
+-        for t in &mut self.toasts { if t.closing.is_none() && now >= t.until && !t.hover { t.closing = Some(now); } }
+-        self.toasts.retain(|t| t.closing.map(|c| now - c < 0.2).unwrap_or(true));
+-        let mut y = self.win.1 - 16.0;
+-        let theme = self.theme();
+-        let n = self.toasts.len();
+-        for i in (0..n).rev() {
+-            let (w, h) = self.toast_size(i, cx);
+-            let t = &mut self.toasts[i];
+-            t.w = w; t.h = h;
+-            y -= h;
+-            let target = y;
+-            if t.y < 0.0 { t.y = target; }
+-            // 位置平滑跟随（上面的通知消失后下移）
+-            t.y += (target - t.y) * 0.35;
+-            if (t.y - target).abs() < 0.5 { t.y = target; }
+-            t.moving = t.y != target;
+-            y -= 8.0;
+-            let x = self.win.0 - 16.0 - w;
+-            t.ib.place(Rect::new(0.0, 0.0, w, h));
+-            let (pw, ph) = ((w * s).ceil() as u32, (h * s).ceil() as u32);
+-            // 亚克力按最终位置取样（滑入 / 上移过程中不重取）
+-            let px = [(x * s).round() as i32, (target * s).round() as i32, (x * s).round() as i32 + pw as i32, (target * s).round() as i32 + ph as i32];
+-            let key = { let mut v = V::default(); t.ib.vis(&mut v, now); v.u(t.sev as u64).f(w).f(h).u(theme as u64).u(px[0] as u64).u(px[1] as u64); v.key() };
+-            if t.cv.is_none() || t.key != key {
+-                let acr_key = { let mut v = V::default(); for k in px { v.u(k as u64); } v.u(theme as u64); v.key() };
+-                let need_bake = t.acr.as_ref().map(|a| a.0 != acr_key).unwrap_or(true);
+-                if need_bake {
+-                    let baked = self.bake_acrylic(cx, "AcrylicBackgroundFillColorDefaultBrush", px);
+-                    self.toasts[i].acr = baked.map(|b| (acr_key, b));
+-                }
+-                let t = &mut self.toasts[i];
+-                let mut cv = Canvas::new(pw, ph, s);
+-                paint_toast(&mut cv, cx, t, w, h);
+-                t.cv = Some(cv); t.key = key;
+-                out.dirty.push((LayerId::Pop(t.lid), [0, 0, pw as i32, ph as i32]));
+-            }
+-            let t = &mut self.toasts[i];
+-            let p_in = ((now - t.t0) / 0.3).clamp(0.0, 1.0) as f32;
+-            let e = crate::anim::bezier_ease([0.0, 0.0, 0.0, 1.0], p_in);
+-            let (op, dx) = match t.closing { Some(c) => (1.0 - ((now - c) / 0.2).clamp(0.0, 1.0) as f32, 0.0), None => (e, (1.0 - e) * 40.0) };
+-            let ox = ((x + dx) * s).round();
+-            let oy = (t.y * s).round();
+-            let d = [ox, oy, ox + pw as f32, oy + ph as f32];
+-            let lid = t.lid;
+-            // 不画阴影（应用方要求；只留亚克力底 + 描边）
+-            draws.push(Draw { layer: LayerId::Pop(lid), src: [0, 0, pw as i32, ph as i32], dst: d, opacity: op, clip: None, fill: None });
+-        }
+-    }
+-    /// 通知尺寸：宽 360（窗口窄时缩小），高 = InfoBar 按这个宽度排版的结果（InfoBarPanel：标题和消息放得下就横排，否则竖排；只有消息时与图标同一行居中）
+-    fn toast_size(&mut self, i: usize, cx: &Ctx) -> (f32, f32) {
+-        let w = lr(360.0f32.min(self.win.0 - 32.0).max(200.0), cx.scale);
+-        let t = &mut self.toasts[i];
+-        if (t.ib.width - w).abs() > 0.01 { t.ib.width = w; }
+-        let (_, h) = t.ib.measure(cx);
+-        (w, h)
++        let (now, s, theme) = (cx.now, cx.scale, self.theme());
++        let Some(t) = self.toasts.last_mut() else { return };
++        let (w, h) = (t.w, t.h);
++        t.ib.place(Rect::new(0.0, 0.0, w, h));
++        let (pw, ph) = ((w * s).ceil() as u32, (h * s).ceil() as u32);
++        let key = { let mut v = V::default(); t.ib.vis(&mut v, now); v.u(t.sev as u64).f(w).f(h).u(theme as u64).b(t.over); v.key() };
++        if t.cv.is_none() || t.key != key {
++            let mut cv = Canvas::new(pw, ph, s);
++            // 压在对话框的遮罩上时先垫一层不透明的底：有的底色是半透明的
++            if t.over { draw::fill_rrect(&mut cv, Rect::new(0.0, 0.0, w, h), 4.0, draw::col(cx, "SolidBackgroundFillColorBaseBrush", 0xFFF3_F3F3)); }
++            t.ib.paint(&mut cv, cx);
++            t.cv = Some(cv); t.key = key;
++            out.dirty.push((LayerId::Pop(t.lid), [0, 0, pw as i32, ph as i32]));
++        }
++        let op = match t.closing { Some(c) => 1.0 - ((now - c) / BAR_CLOSES).clamp(0.0, 1.0), None => ((now - t.t0) / BAR_OPENS).clamp(0.0, 1.0) } as f32;
++        let (ox, oy) = ((t.x * s).round(), (t.y * s).round());
++        draws.push(Draw { layer: LayerId::Pop(t.lid), src: [0, 0, pw as i32, ph as i32], dst: [ox, oy, ox + pw as f32, oy + ph as f32], opacity: op, clip: None, fill: None });
+     }
+     fn toast_at(&self, x: f32, y: f32) -> Option<usize> {
+-        let s = self.scale;
+-        for (i, t) in self.toasts.iter().enumerate() {
+-            if t.closing.is_some() { continue; }
+-            let r = Rect::new(self.win.0 - 16.0 - t.w, (t.y * s).round() / s, t.w, t.h);
+-            if r.contains(x, y) { return Some(i); }
+-        }
+-        None
++        let t = self.toasts.last()?;
++        (t.closing.is_none() && Rect::new(t.x, t.y, t.w, t.h).contains(x, y)).then(|| self.toasts.len() - 1)
+     }
+ 
+     // ── 输入 ─────────────────────────────────────────────
+@@ -1744,14 +1769,12 @@
+         if self.ctx.as_ref().map(|m| m.closing.is_none()).unwrap_or(false) && self.ctx_input(&ev, cx) { return; }
+         // 通知
+         if let Input::Move(x, y) | Input::Down(x, y, _) | Input::Up(x, y) = ev {
+-            let hit = if self.dlg.is_none() { self.toast_at(x, y) } else { None };
+-            let s = self.scale;
+-            let win_w = self.win.0;
++            let hit = self.toast_at(x, y);
+             for (i, t) in self.toasts.iter_mut().enumerate() {
+                 let on = hit == Some(i);
+                 t.hover = on;
+                 // InfoBar 的关闭按钮（Button 的悬停 / 按下 / 点击）：转成通知内的局部坐标
+-                let (ox, oy) = (win_w - 16.0 - t.w, (t.y * s).round() / s);
++                let (ox, oy) = (t.x, t.y);
+                 let local = |e: &Input| match *e { Input::Move(x, y) => Input::Move(x - ox, y - oy), Input::Down(x, y, n) => Input::Down(x - ox, y - oy, n), Input::Up(x, y) => Input::Up(x - ox, y - oy), ref o => o.clone() };
+                 let e = if on { local(&ev) } else { Input::Move(-1e6, -1e6) };
+                 if t.ib.input(&e) && t.closing.is_none() { t.closing = Some(now); }
+@@ -1987,7 +2010,9 @@
+                 if self.dlg.as_ref().and_then(|d| d.d.btn_enabled(3)) != Some(false) { self.dlg_finish(0, cx); }
+             }
+             Input::Key { vk: 0x0D, down: true, .. } if body_focus.is_some() || self.dlg.as_ref().and_then(|d| d.d.btn_focus()).is_none() => {
+-                let handled = match body_focus { Some(f) => self.send(f, &ev, cx), None => false };
++                // 多行输入框里回车是换行，不触发默认按钮
++                let multi = body_focus.and_then(|f| self.core.get(f)).and_then(|n| super::widgets::text_input(n.w.as_ref())).is_some_and(|w| w.t.rows > 0);
++                let handled = match body_focus { Some(f) => self.send(f, &ev, cx) || multi, None => false };
+                 if !handled {
+                     let def = self.dlg.as_ref().map(|d| d.d.default_btn).unwrap_or(0);
+                     if def != 0 && self.dlg.as_ref().and_then(|d| d.d.btn_enabled(def)) == Some(true) { self.dlg_finish(def, cx); }
+@@ -2142,7 +2167,7 @@
+         if let Some(m) = &self.ctx { if m.closing.is_some() || now - m.t0 < 0.2 || m.menu.animating(now) || m.mid_anim { return true; } }
+         if self.dlg.as_ref().map(|d| d.d.animating(now) || d.d.hiding() || d.d.sbar.animating(cx)).unwrap_or(false) { return true; }
+         if let Some(d) = &self.dlg { if d.nodes.iter().any(|id| self.core.get(*id).map(|n| n.w.animating(now) || n.w.layer(cx).map(|l| l.animating).unwrap_or(false)).unwrap_or(false)) { return true; } }
+-        if self.toasts.iter().any(|t| t.closing.is_some() || now - t.t0 < 0.35 || t.moving || t.ib.close.animating(now)) { return true; }
++        if self.toasts.iter().any(|t| t.closing.is_some() || now - t.t0 < BAR_OPENS + 0.05 || t.ib.close.animating(now)) { return true; }
+         false
+     }
+     /// 下一次需要醒来的时刻（提示延时、定时刷新、通知到期）
+@@ -2164,22 +2189,6 @@
+     pub fn wants_blink(&self) -> bool { self.focus.and_then(|f| self.core.get(f)).map(|n| n.w.wants_blink()).unwrap_or(false) }
+ }
+ 
+-/// 通知的面：WinUI 没有应用内通知控件，这里用弹出面（FlyoutPresenter：FlyoutPresenterBackground = AcrylicBackgroundFillColorDefaultBrush、
+-/// 边框 FlyoutBorderThemeBrush = SurfaceStrokeColorFlyoutBrush、FlyoutBorderThemeThickness 1、圆角 OverlayCornerRadius）——
+-/// 与 Windows 11 系统通知同一种观感；内容是 InfoBar 的排版（严重性图标、标题、消息、关闭按钮），不再画 InfoBar 的严重性底色与卡片边框
+-/// （那层黄 / 绿底色和浅色描边浮在页面上会显得像一块色卡加白边）。
+-fn toast_corner(cx: &Ctx) -> f32 { cx.res.get("OverlayCornerRadius").and_then(|r| cx.res.v_corner(crate::res::Val::R(r))).map(|c| c[0]).unwrap_or(8.0) }
+-fn paint_toast(cv: &mut Canvas, cx: &Ctx, t: &mut Toast, w: f32, h: f32) {
+-    let s = cx.scale;
+-    let outer = Rect::new(0.0, 0.0, w, h);
+-    let rad = toast_corner(cx);
+-    let bt = crate::ui::lr_thick(cx.res.get("FlyoutBorderThemeThickness").and_then(|r| cx.res.v_thick(crate::res::Val::R(r))).unwrap_or([1.0; 4]), s);
+-    draw::acrylic_fill_in(cv, cx, "AcrylicBackgroundFillColorDefaultBrush", outer, outer.deflate(bt), (rad - bt[0]).max(0.0), t.acr.as_ref().map(|a| &a.1));
+-    let bb = cx.res.brush("FlyoutBorderThemeBrush");
+-    crate::geom::paint_border(cv, &crate::geom::BorderSpec { rect: outer, thickness: bt, corner: [rad; 4], background: None, border: bb.as_ref(), bg_outer: false });
+-    t.ib.paint_content(cv, cx);
+-}
+-
+ /// 合并重叠 / 相邻的像素矩形（简单迭代）
+ /// 环境变量 FLUENT_PROF：每帧打印各阶段用时（只在启动时读一次）
+ fn prof_on() -> bool { static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *ON.get_or_init(|| std::env::var_os("FLUENT_PROF").is_some()) }
+diff -ruN a/crates/fluent/src/app/table.rs b/crates/fluent/src/app/table.rs
+--- a/crates/fluent/src/app/table.rs	2026-12-31 23:10:34.395820899 +0000
++++ b/crates/fluent/src/app/table.rs	2026-12-31 23:10:34.435385008 +0000
+@@ -33,7 +33,9 @@
+ //! 表格只缓存可见区域附近的行；滚到缓存边缘时自动再取（应用无需关心）。排序在表格内部完成（按文字自然顺序比较，数字按数值），
+ //! 选中、确认返回的都是数据里的原始行号。数据变了（增删改）请把 `st.version` 加一。
+ use super::draw;
++use super::flyout::{ContextMenu, MenuItem};
+ use super::ui::{Resp, Ui};
++use super::LayerSpec;
+ use crate::anim::{bezier_ease, BrushTrans};
+ use crate::canvas::Canvas;
+ use crate::controls::{paint_symbol, CheckBox};
+@@ -133,8 +135,11 @@
+     pub activated: Option<usize>,
+     /// 数据版本：数据增删改后加一（触发重新取数与排序）
+     pub version: u64,
++    /// 按了 Ctrl+C 的行（读后用 take_copied 清掉）
++    pub copied: Option<usize>,
+ }
+ impl TableState {
++    pub fn take_copied(&mut self) -> Option<usize> { self.copied.take() }
+     pub fn take_activated(&mut self) -> Option<usize> { self.activated.take() }
+     pub fn first(&self) -> Option<usize> { self.selected.first().copied() }
+ }
+@@ -191,6 +196,12 @@
+     head_check: CheckBox, head_check_fresh: bool,
+     bar: ScrollBar, bar_until: f64,
+     painted: Option<Painted>,
++    /// 右键菜单（`Resp::context_menu`，LetRecovery 补丁 0007）。菜单里有什么由应用按行决定：右键时先选中那一行、记下 `ask`，
++    /// 紧接着的那次构建问到内容再打开
++    menu: ContextMenu, has_menu: bool, menu_row: usize,
++    ask: Option<(usize, (f32, f32), bool)>,
++    picked: Option<(usize, usize)>,
++    copied: Option<usize>,
+ }
+ 
+ /// 自然顺序比较（数字按数值）
+@@ -217,7 +228,7 @@
+             widths: vec![0.0; n], user_w: vec![None; n], scroll: 0.0, smooth: None, over_row: None, over_head: None, over_sep: None, over_hcheck: false, pressed_head: None, pressed_hcheck: false,
+             resizing: None, pressed_row: None, last_click: (-10.0, None), changed: false, activated: None, sort_changed: false, need_rows: true, auto_w: vec![0.0; n], px_scale: 0.0,
+             item_h: 40.0, pad_l: 16.0, pad_r: 12.0, band: None, layers: vec![CompLayer::new(), CompLayer::new()], bar_drawn: None, fx: HashMap::new(), head_bg: Vec::new(), sep_bg: Vec::new(), head_check: CheckBox::new("", true), head_check_fresh: true,
+-            bar: ScrollBar::new(true), bar_until: 0.0, painted: None }
++            bar: ScrollBar::new(true), bar_until: 0.0, painted: None, menu: ContextMenu::new(), has_menu: false, menu_row: 0, ask: None, picked: None, copied: None }
+     }
+     /// 行高：ListViewItemMinHeight；触屏加大到 44（本库的触屏适配）
+     fn row_h(&self) -> f32 { if self.touch { self.item_h.max(44.0) } else { self.item_h } }
+@@ -802,13 +813,18 @@
+     fn comp_layers(&self) -> &[CompLayer] { &self.layers }
+     fn comp_layers_mut(&mut self) -> &mut [CompLayer] { &mut self.layers }
+     fn animating(&self, now: f64) -> bool {
+-        self.smooth.is_some() || now < self.bar_until || self.fx.values().any(|f| f.animating(now)) || self.head_bg.iter().any(|b| b.animating(now)) || self.sep_bg.iter().any(|b| b.animating(now)) || (self.checks && self.head_check.animating(now))
++        self.menu.animating(now) || self.smooth.is_some() || now < self.bar_until || self.fx.values().any(|f| f.animating(now)) || self.head_bg.iter().any(|b| b.animating(now)) || self.sep_bg.iter().any(|b| b.animating(now)) || (self.checks && self.head_check.animating(now))
+     }
+     fn input(&mut self, e: &Input, cx: &Ctx, _host: &Host) -> bool {
+         let now = cx.now;
+         self.tick(now);
+         self.sync_bar(cx);
+         if !self.enabled { return false; }
++        if self.menu.is_open() {
++            let hit = self.menu.input(e, cx);
++            if let Some(i) = hit { self.picked = Some((self.menu_row, i)); }
++            return hit.is_some();
++        }
+         self.touch = crate::app::touch_input() || self.touch && matches!(e, Input::Move(..) | Input::Up(..));
+         let r = self.handle(e, cx);
+         self.sync_bar(cx);
+@@ -844,6 +860,30 @@
+     fn take_changed(&mut self) -> bool { std::mem::take(&mut self.changed) }
+     fn cursor(&self, _cx: &Ctx, x: f32, y: f32) -> u8 { if self.resizing.is_some() || self.sep_at(x, y).is_some() { 3 } else { 0 } }
+     fn pre_frame(&mut self, now: f64) -> bool { self.tick(now); self.need_rows }
++    fn context_open(&mut self, at: Option<(f32, f32)>, _cx: &Ctx) -> bool {
++        if !self.has_menu || !self.enabled { return false; }
++        let (view, at, kbd) = match at {
++            Some((x, y)) => match self.row_at(x, y) { Some(v) => (v, (x, y), false), None => return false },
++            None => {
++                // 菜单键、Shift+F10：在当前行的左下方打开
++                let Some(v) = self.selected.first().and_then(|&d| self.view_of(d)).or(self.cursor_row).filter(|v| *v < self.rows) else { return false };
++                let b = self.body();
++                let y = b.y + 4.0 + (v as f32 + 0.75) * self.row_h() - self.scroll;
++                (v, (b.x + self.pad_l + 8.0, y.clamp(b.y, b.bottom())), true)
++            }
++        };
++        let row = self.data_row(view);
++        if !self.selected.contains(&row) { self.selected = vec![row]; self.anchor = Some(view); self.changed = true; }
++        self.cursor_row = Some(view);
++        self.ask = Some((row, at, kbd));
++        true
++    }
++    fn set_viewport(&mut self, vp: Rect) { self.menu.set_viewport(vp) }
++    fn escape(&mut self, now: f64) -> bool { self.menu.escape(now) }
++    fn popup(&self) -> Option<Rect> { self.menu.popup() }
++    fn layer(&self, cx: &Ctx) -> Option<LayerSpec> { self.menu.layer(cx) }
++    fn layer_cap(&self, cx: &Ctx) -> Option<(f32, bool)> { self.menu.layer_cap(cx) }
++    fn paint_layer(&mut self, cv: &mut Canvas, cx: &Ctx) { self.menu.paint_layer(cv, cx) }
+ }
+ 
+ impl TableW {
+@@ -924,6 +964,7 @@
+                     0x24 => Some(0), 0x23 => Some(self.rows - 1),
+                     0x41 if ctrl && self.multi => { self.selected = (0..self.rows).map(|v| self.data_row(v)).collect(); self.changed = true; return true; }
+                     0x20 if self.multi => { let d = self.data_row(cur); if let Some(p) = self.selected.iter().position(|&x| x == d) { self.selected.remove(p); } else { self.selected.push(d); } self.changed = true; return true; }
++                    0x43 if ctrl => { self.copied = self.cursor_row.map(|v| self.data_row(v)).or(self.selected.first().copied()); return self.copied.is_some(); }
+                     0x0D => { if let Some(v) = self.cursor_row { self.activated = Some(self.data_row(v)); self.changed = true; return true; } None }
+                     _ => None,
+                 };
+@@ -960,7 +1001,9 @@
+         if data_changed { w.rows = rows; w.version = st.version; w.cache.clear(); w.cache_range = (0, 0); w.need_rows = true; w.selected.retain(|&d| d < rows); }
+         // 选择 / 排序 / 确认：用户改的写回应用；应用改的同步给表格
+         let mut ev = ev;
+-        if ev.changed {
++        if let Some(c) = w.copied.take() { st.copied = Some(c); }
++        // 右键点中另一行时也换了选中的行
++        if ev.changed || w.ask.is_some() {
+             st.selected = w.selected.clone();
+             if w.sort_changed { st.sort = w.sort; w.sort_changed = false; }
+             if let Some(a) = w.activated.take() { st.activated = Some(a); ev.activated = true; }
+@@ -1004,6 +1047,18 @@
+     }
+ }
+ impl<'u, 'a> Resp<'u, 'a, TableW> {
++    /// 右键菜单（菜单键、Shift+F10 也能打开）：右键点哪一行就选中哪一行，`items` 按这一行给出菜单。
++    /// 选了菜单里的一项时返回 (数据行, 第几项)。写在一串设置的最后
++    pub fn context_menu(mut self, items: impl FnOnce(usize) -> Vec<MenuItem>) -> Option<(usize, usize)> {
++        let cx = self.ui.cx;
++        let w = self.w()?;
++        w.has_menu = true;
++        if let Some((row, at, kbd)) = w.ask.take().filter(|a| a.0 < w.rows) {
++            w.menu_row = row;
++            w.menu.open(&items(row), at, kbd, cx);
++        }
++        w.picked.take().filter(|p| p.0 < w.rows)
++    }
+     /// 允许多选（Ctrl / Shift）
+     pub fn multi(mut self) -> Self { if let Some(w) = self.w() { w.multi = true; } self }
+     /// 多选 + 左侧勾选列
+@@ -1013,3 +1068,91 @@
+     /// 没有数据时显示的文字（自动翻译）
+     pub fn empty_text(mut self, t: &str) -> Self { let t = crate::i18n::tr(t); if let Some(w) = self.w() { w.empty = t; } self }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::app::headless::Headless;
++    use crate::app::App;
++    use crate::res::Theme;
++    use std::cell::RefCell;
++    use std::rc::Rc;
++
++    #[derive(Default)]
++    struct Demo { table: TableState, log: Rc<RefCell<Vec<String>>> }
++    fn harness(with_menu: bool) -> (Headless, Rc<RefCell<Vec<String>>>) {
++        let log = Rc::new(RefCell::new(Vec::new()));
++        let app = App::new("t").page("t", '\0', move |ui, s: &mut Demo| {
++            let table = ui.table(&mut s.table, &[Column::new("名称")], 5, |r, _| format!("第 {r} 行")).height(300.0);
++            // 每一行的菜单可以不同
++            let items = |row: usize| if row == 3 { vec!["打开".into(), "安装".into()] } else { vec![MenuItem::new("打开")] };
++            if let Some((row, item)) = if with_menu { table.context_menu(items) } else { None } { s.log.borrow_mut().push(format!("{row}:{item}")); }
++            if let Some(row) = s.table.take_copied() { s.log.borrow_mut().push(format!("copy {row}")); }
++            if let Some(row) = s.table.first() { let t = format!("sel {row}"); if !s.log.borrow().contains(&t) { s.log.borrow_mut().push(t); } }
++        });
++        let (cfg, build) = app.into_parts(Demo { table: TableState::default(), log: log.clone() });
++        let mut h = Headless::new(cfg, build, 900.0, 600.0, 1.0, Theme::Light, crate::text::Fonts::load(None));
++        h.settle(0.2);
++        (h, log)
++    }
++    fn table(h: &mut Headless) -> &mut TableW { h.root.core.nodes.values_mut().find_map(|n| n.w.as_any_mut().downcast_mut::<TableW>()).expect("table") }
++    /// 第 row 行中间（窗口坐标）
++    fn at(h: &mut Headless, row: usize) -> (f32, f32) {
++        let (b, rh) = (table(h).body(), table(h).row_h());
++        let o = h.root.page_org;
++        (o.0 + b.x + 60.0, o.1 + b.y + 4.0 + (row as f32 + 0.5) * rh)
++    }
++
++    #[test]
++    fn a_right_click_selects_the_row_and_offers_what_fits_it() {
++        let (mut h, log) = harness(true);
++        let (x, y) = at(&mut h, 3);
++        h.right_click(x, y);
++        h.settle(0.5);
++        assert!(table(&mut h).menu.is_open());
++        assert_eq!(log.borrow().as_slice(), ["sel 3"]);
++        let p = table(&mut h).menu.popup().unwrap();
++        let o = h.root.page_org;
++        // 第二项
++        h.click(o.0 + p.x + 30.0, o.1 + p.bottom() - 16.0);
++        h.settle(0.3);
++        assert_eq!(log.borrow().as_slice(), ["sel 3", "3:1"]);
++        assert!(!table(&mut h).menu.is_open());
++        // 点别处只关闭菜单
++        let (x, y) = at(&mut h, 1);
++        h.right_click(x, y);
++        h.settle(0.5);
++        h.click(880.0, 590.0);
++        h.settle(0.3);
++        assert!(!table(&mut h).menu.is_open());
++        assert_eq!(log.borrow().as_slice(), ["sel 3", "3:1", "sel 1"]);
++    }
++
++    #[test]
++    fn the_keyboard_opens_the_menu_and_copies() {
++        let (mut h, log) = harness(true);
++        let (x, y) = at(&mut h, 2);
++        h.click(x, y);
++        h.with_ctx(|r, cx| r.context_menu(None, cx));
++        h.settle(0.5);
++        assert!(table(&mut h).menu.is_open());
++        h.key(0x0D);
++        h.settle(0.3);
++        h.input(Input::Key { vk: 0x43, down: true, shift: false, ctrl: true });
++        h.settle(0.1);
++        assert_eq!(log.borrow().as_slice(), ["sel 2", "2:0", "copy 2"]);
++    }
++
++    #[test]
++    fn there_is_no_menu_on_empty_space_or_without_items() {
++        let (mut h, _) = harness(true);
++        let (x, y) = at(&mut h, 6);
++        h.right_click(x, y);
++        assert!(!table(&mut h).menu.is_open());
++        let (mut h, _) = harness(false);
++        let (x, y) = at(&mut h, 1);
++        h.right_click(x, y);
++        h.settle(0.2);
++        assert!(!table(&mut h).menu.is_open());
++    }
++}
+diff -ruN a/crates/fluent/src/app/title_bar.rs b/crates/fluent/src/app/title_bar.rs
+--- a/crates/fluent/src/app/title_bar.rs	2026-12-31 23:10:34.425636396 +0000
++++ b/crates/fluent/src/app/title_bar.rs	2026-12-31 23:10:34.435576684 +0000
+@@ -191,6 +191,93 @@
+         assert_eq!(TitleBar::new(28.0, "", None).button_h, 28.0);
+     }
+ 
++    /// 云母窗口里没有导航的单页：有自绘标题栏时内容区不再另铺一层底色，和标题栏连成一片
++    #[test]
++    fn the_page_continues_the_title_bar() {
++        use crate::app::headless::Headless;
++        use crate::app::{AppCfg, PageDef, ThemeMode, TitleBarCfg};
++        let corner = |title_bar: TitleBarCfg| {
++            let page = PageDef { title: "t".into(), icon: None };
++            let cfg = AppCfg { title: "t".into(), size: (200.0, 100.0), theme: ThemeMode::Dark, mica: true, title_bar, pages: vec![page], footer: Vec::new(), nav: false };
++            let mut h = Headless::new(cfg, Box::new(|_, _| {}), 200.0, 100.0, 1.0, Theme::Dark, crate::text::Fonts::load(None));
++            h.root.transparent = true;
++            h.root.invalidate_all();
++            h.settle(0.1);
++            h.root.under_pixel(5, 5)
++        };
++        assert_eq!(corner(Some((32.0, None))), 0);
++        assert_ne!(corner(None), 0);
++    }
++
++    #[test]
++    fn a_message_makes_room_for_itself_and_leaves() {
++        use crate::app::headless::Headless;
++        use crate::app::{App, Severity};
++        use std::cell::Cell;
++        use std::rc::Rc;
++        let say = Rc::new(Cell::new(0));
++        let s = say.clone();
++        let app = App::new("t").page("t", '\0', move |ui, _: &mut ()| {
++            match s.replace(0) {
++                1 => ui.toast("无法打开", "文件不存在。", Severity::Error),
++                2 => ui.toast("已复制", "", Severity::Success),
++                _ => {}
++            }
++            for k in 0..40 { ui.keyed(k, |ui| { ui.label("行"); }); }
++        });
++        let (cfg, build) = app.into_parts(());
++        let mut h = Headless::new(cfg, build, 500.0, 300.0, 1.0, Theme::Dark, crate::text::Fonts::load(None));
++        h.settle(0.1);
++        let top = h.root.viewport.y;
++        say.set(1);
++        h.root.invalidate_all();
++        h.settle(0.5);
++        // 内容让出了位置，滚动以后也还在
++        let taken = h.root.viewport.y - top;
++        assert!(taken > 30.0, "{taken}");
++        h.wheel(250.0, 200.0, -200.0);
++        h.settle(0.3);
++        assert_eq!(h.root.toast_count(), 1);
++        assert_eq!(h.root.viewport.y - top, taken);
++        // 新的一条代替旧的，过几秒自己收走
++        say.set(2);
++        h.root.invalidate_all();
++        h.settle(0.3);
++        assert_eq!(h.root.toast_count(), 1);
++        for _ in 0..12 { h.step(0.5); }
++        assert_eq!(h.root.toast_count(), 0);
++        assert_eq!(h.root.viewport.y, top);
++    }
++
++    #[test]
++    fn closing_can_hide_the_window_while_work_goes_on() {
++        use crate::app::headless::Headless;
++        use crate::app::{App, WindowCfg};
++        use std::cell::Cell;
++        use std::rc::Rc;
++        let working = Rc::new(Cell::new(false));
++        let seen = Rc::new(Cell::new(true));
++        let (w, v) = (working.clone(), seen.clone());
++        let app = App::new("t").page("t", '\0', move |ui, _: &mut ()| {
++            ui.set_close_hides(w.get());
++            v.set(ui.window_visible());
++            let cfg = WindowCfg::new("任务").size(320.0, 100.0).frameless(true).owned(false).tool(true).corner(12.0);
++            ui.window(&mut w.get().then_some(true).unwrap_or(false), &cfg, |ui| { ui.label("1"); });
++        });
++        let (cfg, build) = app.into_parts(());
++        let mut h = Headless::new(cfg, build, 400.0, 300.0, 1.0, Theme::Dark, crate::text::Fonts::load(None));
++        h.settle(0.1);
++        assert!(h.root.close_request() && h.main_visible());
++        working.set(true);
++        h.root.invalidate_all();
++        h.settle(0.1);
++        assert!(!h.root.close_request());
++        h.settle(0.1);
++        // 主窗口没了，任务窗口还在
++        assert!(!h.main_visible() && !seen.get());
++        assert_eq!(h.windows().len(), 1);
++    }
++
+     #[test]
+     fn a_narrow_window_keeps_its_buttons() {
+         let bar = TitleBar::new(48.0, "LetRecovery", None);
+diff -ruN a/crates/fluent/src/app/ui.rs b/crates/fluent/src/app/ui.rs
+--- a/crates/fluent/src/app/ui.rs	2026-12-31 23:10:34.396536156 +0000
++++ b/crates/fluent/src/app/ui.rs	2026-12-31 23:10:34.435706376 +0000
+@@ -37,6 +37,8 @@
+     pub quit: bool,
+     /// 允许 / 禁止用户关窗（ui.set_closable）
+     pub closable: Option<bool>,
++    /// 关主窗口时只是藏起来（ui.set_close_hides）
++    pub close_hides: Option<bool>,
+     /// 这一页的页面标题：Some(Some(文字)) 改标题，Some(None) 不显示（ui.set_page_title / hide_page_title）
+     pub page_title: Option<Option<String>>,
+     /// 显示 / 隐藏主窗口（ui.set_window_visible）
+@@ -56,6 +58,8 @@
+     pub back: bool,
+     /// 用户点了页眉面包屑的第几级
+     pub crumb: Option<usize>,
++    /// 主窗口显示着（ui.window_visible）
++    pub visible: bool,
+ }
+ 
+ pub struct Ui<'a> {
+@@ -75,16 +79,18 @@
+ 
+ /// 对话框按钮（`ui.dialog_with`）：文字（空串 = 没有这个按钮，自动翻译不在这里做）+ 是否可用
+ #[derive(Clone, Copy, Debug)]
+-pub struct DialogButton<'s> { pub text: &'s str, pub enabled: bool, pub keep_open: bool }
++pub struct DialogButton<'s> { pub text: &'s str, pub enabled: bool, pub keep_open: bool, pub plain: bool }
+ impl<'s> DialogButton<'s> {
+     /// 点这个按钮不关闭对话框（ContentDialog 的 ButtonClick 里 args.Cancel = true）：结果照常返回，`open` 保持为 true，
+     /// 应用据此换成下一步的标题、内容与按钮（多步骤的对话框不用关了再开）。Esc 等同于关闭按钮
+     pub fn keep_open(mut self) -> Self { self.keep_open = true; self }
++    /// 不当默认按钮：内容里已经有一个主要操作时，唯一的“关闭”不该也是强调色（LetRecovery 补丁 0007）
++    pub fn plain(mut self) -> Self { self.plain = true; self }
+ }
+-impl<'s> From<&'s str> for DialogButton<'s> { fn from(t: &'s str) -> Self { DialogButton { text: t, enabled: true, keep_open: false } } }
+-impl<'s> From<&'s String> for DialogButton<'s> { fn from(t: &'s String) -> Self { DialogButton { text: t.as_str(), enabled: true, keep_open: false } } }
+-impl<'s> From<(&'s str, bool)> for DialogButton<'s> { fn from((t, e): (&'s str, bool)) -> Self { DialogButton { text: t, enabled: e, keep_open: false } } }
+-impl<'s> From<(&'s String, bool)> for DialogButton<'s> { fn from((t, e): (&'s String, bool)) -> Self { DialogButton { text: t.as_str(), enabled: e, keep_open: false } } }
++impl<'s> From<&'s str> for DialogButton<'s> { fn from(t: &'s str) -> Self { DialogButton { text: t, enabled: true, keep_open: false, plain: false } } }
++impl<'s> From<&'s String> for DialogButton<'s> { fn from(t: &'s String) -> Self { DialogButton { text: t.as_str(), enabled: true, keep_open: false, plain: false } } }
++impl<'s> From<(&'s str, bool)> for DialogButton<'s> { fn from((t, e): (&'s str, bool)) -> Self { DialogButton { text: t, enabled: e, keep_open: false, plain: false } } }
++impl<'s> From<(&'s String, bool)> for DialogButton<'s> { fn from((t, e): (&'s String, bool)) -> Self { DialogButton { text: t.as_str(), enabled: e, keep_open: false, plain: false } } }
+ 
+ /// 控件的返回值：链式设置布局 / 提示，查询事件
+ pub struct Resp<'u, 'a, T> { pub(crate) ui: &'u mut Ui<'a>, pub id: Id, pub(crate) ev: Ev, _t: PhantomData<T> }
+@@ -246,8 +252,11 @@
+     }
+     /// 同 `grid`，但每行里的子项顶端对齐（默认是在行内垂直居中）。单个子项也可以用 `.align(Align::Start)`
+     #[track_caller]
+-    pub fn grid_top<R>(&mut self, cols: &[Col], f: impl FnOnce(&mut Ui<'a>) -> R) -> R {
+-        let c = Cont { kind: Kind::Grid(cols.to_vec()), gap: 12.0, row_gap: 8.0, pad: [0.0; 4], align: Align::Start, justify: Align::Start };
++    pub fn grid_top<R>(&mut self, cols: &[Col], f: impl FnOnce(&mut Ui<'a>) -> R) -> R { self.grid_gap(12.0, cols, f) }
++    /// 同 `grid_top`，列间距自己定：图标紧挨着会换行的文字时用（LetRecovery 补丁 0007）
++    #[track_caller]
++    pub fn grid_gap<R>(&mut self, gap: f32, cols: &[Col], f: impl FnOnce(&mut Ui<'a>) -> R) -> R {
++        let c = Cont { kind: Kind::Grid(cols.to_vec()), gap, row_gap: 8.0, pad: [0.0; 4], align: Align::Start, justify: Align::Start };
+         self.container(c, Deco::None, Some(Lp { fill: true, ..Lp::default() }), f)
+     }
+     /// 卡片（圆角 8、内边距 16，占满宽度）
+@@ -436,6 +445,16 @@
+         Resp::new(self, id, ev)
+     }
+ 
++    /// 多行输入框（TextBox AcceptsReturn=True、TextWrapping=Wrap），`rows` 行高；内容更多时上下滚动
++    #[track_caller]
++    pub fn text_area(&mut self, value: &mut String, rows: u16) -> Resp<'_, 'a, InputW> {
++        let id = self.next_id();
++        let (w, ev, _) = self.widget(id, || InputW::new(value));
++        w.t.rows = rows.max(1);
++        if ev.changed { if w.t.text != *value { *value = w.t.text.clone(); } } else { w.set_text(value); }
++        Resp::new(self, id, ev)
++    }
++
+     // ── 进度 ─────────────────────────────────────────
+     /// 进度条：Some(0..=1) 确定进度；None 不确定进度（来回滑动）
+     #[track_caller]
+@@ -517,7 +536,7 @@
+             }
+         }
+         let showing = self.snap.dialog == Some(id);
+-        let def = if p.text.is_empty() { 2 } else { 0 };
++        let def = if !p.text.is_empty() { 0 } else if c.plain { 3 } else { 2 };
+         if *open && !showing && self.reqs.dialog.is_none() { self.reqs.dialog = Some((id, title.into(), String::new(), p.text.into(), s.text.into(), c.text.into(), def)); }
+         if *open && showing { self.reqs.dialog_update = Some((id, title.into(), String::new(), p.text.into(), s.text.into(), c.text.into(), def)); }
+         if !*open && showing { self.reqs.close_dialog = Some(id); }
+@@ -540,7 +559,12 @@
+     /// 有对话框正在显示，或这次构建里刚请求打开一个（公告等不急的内容应当先等着，否则会把它顶掉）
+     pub fn dialog_open(&self) -> bool { self.snap.dialog.is_some() || self.reqs.dialog.is_some() }
+     /// 右下角弹出通知（几秒后自动消失）
+-    pub fn toast(&mut self, title: &str, message: &str, sev: super::misc::Severity) { self.reqs.toasts.push((title.into(), message.into(), sev, 4.0)); self.reqs.again = true; }
++    pub fn toast(&mut self, title: &str, message: &str, sev: super::misc::Severity) {
++        use super::misc::Severity;
++        // 说清楚了就收走；出错的多留一会儿，要看得完
++        let stays = match sev { Severity::Success | Severity::Info => 4.0, Severity::Warning => 8.0, _ => 12.0 };
++        self.reqs.toasts.push((title.into(), message.into(), sev, stays)); self.reqs.again = true;
++    }
+     /// 构建过程中改了状态、而受影响的控件已经在前面生成过：调用它，同一帧内再构建一次（只在状态真的变了时调用）
+     pub fn rebuild(&mut self) { self.reqs.again = true; }
+ }
+@@ -552,6 +576,8 @@
+ impl<'u, 'a> Resp<'u, 'a, InputW> {
+     /// 占位提示（自动翻译）
+     pub fn placeholder(mut self, t: &str) -> Self { let t = crate::i18n::tr(t); if let Some(w) = self.w() { if w.t.placeholder != t { w.t.placeholder = t; } } self }
++    /// 最多输入几个字；0 = 不限
++    pub fn max_length(mut self, n: usize) -> Self { if let Some(w) = self.w() { w.t.max = n; } self }
+     /// 输入框上方的标题（自动翻译）
+     pub fn header(mut self, t: &str) -> Self { let t = crate::i18n::tr(t); if let Some(w) = self.w() { let h = if t.is_empty() { None } else { Some(t) }; if w.t.header != h { w.t.header = h; } } self }
+     /// 密码模式（PasswordBox）：显示为圆点 ●；不能剪切 / 复制（键盘与右键菜单都没有，右键菜单只有粘贴 / 全选），不记撤消，
+diff -ruN a/crates/fluent/src/app/widgets.rs b/crates/fluent/src/app/widgets.rs
+--- a/crates/fluent/src/app/widgets.rs	2026-12-31 23:10:34.396698512 +0000
++++ b/crates/fluent/src/app/widgets.rs	2026-12-31 23:10:34.435815021 +0000
+@@ -213,7 +213,7 @@
+     fn vis(&self, v: &mut V, cx: &Ctx) { self.t.vis(v, cx) }
+     fn input(&mut self, e: &Input, cx: &Ctx, host: &Host) -> bool {
+         let before = self.t.text.len() as u64 ^ crate::app::core::hash_str(&self.t.text);
+-        if let Input::Key { vk: 0x0D, down: true, .. } = e { self.submitted = true; }
++        if let Input::Key { vk: 0x0D, down: true, .. } = e { self.submitted = self.t.rows == 0; }
+         let r = self.t.input(e, cx, host);
+         let after = self.t.text.len() as u64 ^ crate::app::core::hash_str(&self.t.text);
+         if before != after { self.changed = true; }
+@@ -228,6 +228,7 @@
+     fn ibeam(&self, cx: &Ctx, x: f32, y: f32) -> bool { self.t.ibeam(cx, x, y) }
+     fn take_changed(&mut self) -> bool { std::mem::take(&mut self.changed) }
+     fn wants_drag(&self, _x: f32, _y: f32) -> bool { self.t.focused }
++    fn wheel(&mut self, _x: f32, _y: f32, d: f32, _h: bool, cx: &Ctx) -> bool { self.t.rows > 0 && self.t.wheel_lines(cx, d) }
+ }
+ 
+ /// 控件里的文字输入框（`input` 本身，或 `combo` 的输入部分）：右键菜单、输入法和密码显示按它处理
+@@ -425,3 +426,146 @@
+     fn take_changed(&mut self) -> bool { std::mem::take(&mut self.changed) }
+     fn escape(&mut self, now: f64) -> bool { self.c.escape(now) }
+ }
++
++#[cfg(test)]
++mod tests {
++    use crate::app::headless::Headless;
++    use crate::app::App;
++    use crate::res::Theme;
++    use crate::ui::Input;
++    use std::cell::RefCell;
++    use std::rc::Rc;
++
++    fn harness(max: usize) -> (Headless, Rc<RefCell<String>>) {
++        let out = Rc::new(RefCell::new(String::new()));
++        let seen = out.clone();
++        let app = App::new("t").page("t", '\0', move |ui, text: &mut String| {
++            ui.text_area(text, 3).max_length(max).width(200.0);
++            seen.borrow_mut().clone_from(text);
++        });
++        let (cfg, build) = app.into_parts(String::new());
++        let mut h = Headless::new(cfg, build, 900.0, 600.0, 1.0, Theme::Light, crate::text::Fonts::load(None));
++        h.settle(0.1);
++        let o = h.root.page_org;
++        let r = h.root.core.nodes.values().find_map(|n| super::text_input(n.w.as_ref()).map(|w| w.t.rect)).unwrap();
++        assert!(r.h > 60.0 && r.h < 90.0, "{r:?}");
++        h.click(o.0 + r.x + 20.0, o.1 + r.y + 12.0);
++        (h, out)
++    }
++    /// 主窗口藏起来的时候界面还在变（后台任务一个个做完），而且只在有变化时才出一帧。再显示出来时要是最新的样子，
++    /// 不能停在颜色过渡的半路上，应用也要知道自己又看得见了
++    #[test]
++    fn a_window_that_comes_back_is_up_to_date() {
++        use std::cell::Cell;
++        let (done, shown) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(true)));
++        let make = |done: Rc<Cell<i32>>, shown: Rc<Cell<bool>>| {
++            let app = App::new("t").page("t", '\0', move |ui, _: &mut ()| {
++                ui.set_close_hides(true);
++                shown.set(ui.window_visible());
++                ui.primary(if done.get() > 0 { "安装" } else { "正在安装" }).enabled(done.get() > 0);
++                ui.primary(if done.get() > 1 { "安装" } else { "等待中" }).enabled(done.get() > 1);
++                if !ui.window_visible() && done.get() > 2 { ui.set_window_visible(true); }
++            });
++            let (cfg, build) = app.into_parts(());
++            Headless::new(cfg, build, 900.0, 600.0, 1.0, Theme::Light, crate::text::Fonts::load(None))
++        };
++        let mut h = make(done.clone(), shown.clone());
++        h.settle(0.5);
++        assert!(!h.root.close_request());
++        h.step(0.02);
++        assert!(!shown.get());
++        for n in 1..=3 {
++            // 几秒以后又做完一个：只出这一帧
++            done.set(n);
++            h.root.refresh();
++            h.step(4.0);
++        }
++        // 显示出来以后没人动鼠标：不需要出帧时就不出
++        for _ in 0..60 {
++            let wants = h.root.wants_build() || h.with_ctx(|r, cx| r.animating(cx));
++            if wants { h.step(0.016); }
++        }
++        assert!(shown.get(), "应用不知道自己又显示了");
++        let fresh_shown = Rc::new(Cell::new(true));
++        let mut fresh = make(Rc::new(Cell::new(2)), fresh_shown);
++        fresh.settle(0.5);
++        assert!(h.back.data() == fresh.back.data(), "画面不是最新的");
++    }
++    /// 刚变成可用就卡了一下：对话框里的、页面上的按钮都不能停在灰色上
++    #[test]
++    fn a_slow_frame_does_not_leave_the_old_colour() {
++        use std::cell::Cell;
++        for dialog in [false, true] {
++            let make = |on: Rc<Cell<bool>>| {
++                let app = App::new("t").page("t", '\0', move |ui, _: &mut ()| {
++                    if dialog {
++                        let mut open = true;
++                        ui.dialog_with(&mut open, "t", |ui| { ui.primary("b").enabled(on.get()); }, ("a", on.get()), "", "c");
++                    } else {
++                        ui.primary("b").enabled(on.get());
++                    }
++                });
++                let (cfg, build) = app.into_parts(());
++                Headless::new(cfg, build, 900.0, 600.0, 1.0, Theme::Light, crate::text::Fonts::load(None))
++            };
++            let on = Rc::new(Cell::new(false));
++            let mut h = make(on.clone());
++            h.settle(1.0);
++            on.set(true);
++            h.root.refresh();
++            h.step(0.016);
++            // 半秒以后才轮到下一帧
++            h.step(0.5);
++            h.settle(0.3);
++            let mut fresh = make(Rc::new(Cell::new(true)));
++            fresh.settle(1.0);
++            assert!(h.back.data() == fresh.back.data(), "停在旧颜色上（对话框 {dialog}）");
++        }
++    }
++    fn caret(h: &Headless) -> usize { h.root.core.nodes.values().find_map(|n| super::text_input(n.w.as_ref()).map(|w| w.t.caret)).unwrap() }
++
++    #[test]
++    fn enter_starts_a_new_line_and_the_arrows_move_between_lines() {
++        let (mut h, out) = harness(0);
++        h.type_text("abcd");
++        h.key(0x0D);
++        h.type_text("ef");
++        h.step(0.1);
++        assert_eq!(out.borrow().as_str(), "abcd\nef");
++        // ↑ 到上一行差不多的位置，Home 只到这一行开头，↓ 回来
++        h.key(0x26);
++        assert!((1..=3).contains(&caret(&h)), "{}", caret(&h));
++        h.key(0x24);
++        assert_eq!(caret(&h), 0);
++        h.key(0x28);
++        assert_eq!(caret(&h), 5);
++        h.key(0x23);
++        assert_eq!(caret(&h), 7);
++        // 选中跨行的文字删掉
++        h.input(Input::Key { vk: 0x41, down: true, shift: false, ctrl: true });
++        h.key(0x08);
++        h.step(0.1);
++        assert_eq!(out.borrow().as_str(), "");
++    }
++
++    #[test]
++    fn long_text_wraps_and_scrolls() {
++        let (mut h, out) = harness(0);
++        for _ in 0..8 { h.type_text("一二三四五六七八九十，"); }
++        h.settle(0.1);
++        assert_eq!(out.borrow().chars().count(), 88);
++        // 折成了好几行：从最后往上走，一次一行，走到头才到开头
++        let mut stops = vec![caret(&h)];
++        while caret(&h) > 0 && stops.len() < 40 { h.key(0x26); stops.push(caret(&h)); }
++        assert!(stops.len() > 4 && stops.windows(2).all(|p| p[1] < p[0]), "{stops:?}");
++    }
++
++    #[test]
++    fn the_length_is_limited_in_characters() {
++        let (mut h, out) = harness(5);
++        h.type_text("一二三四五六七");
++        h.key(0x0D);
++        h.step(0.1);
++        assert_eq!(out.borrow().as_str(), "一二三四五");
++    }
++}
+diff -ruN a/crates/fluent/src/app/win.rs b/crates/fluent/src/app/win.rs
+--- a/crates/fluent/src/app/win.rs	2026-12-31 23:10:34.397252104 +0000
++++ b/crates/fluent/src/app/win.rs	2026-12-31 23:10:34.436009008 +0000
+@@ -144,6 +144,8 @@
+     shown: bool, ever_shown: bool,
+     /// 子窗口：已设到窗口上的配置标题（配置里的标题变了就更新）
+     title_set: String,
++    /// 子窗口：现在的大小是按哪个配置尺寸定的
++    size_set: (f32, f32),
+     /// 自绘标题栏（LetRecovery 补丁 0005）：配置（高度、图标）与初始标题；正在用时 bar 有值。子窗口不用
+     bar_cfg: TitleBarCfg, bar_title: String, bar: Option<TitleBar>,
+     /// 去掉 WS_SYSMENU 之前取好的系统菜单（0 = 样式还在，系统自己会弹）
+@@ -999,7 +1001,8 @@
+         }
+         // ui.set_closable(false)：X 按钮、Alt+F4、系统菜单“关闭”、任务栏缩略图关闭都走 WM_SYSCOMMAND(SC_CLOSE) → WM_CLOSE，两处都拦下；
+         // ui.quit() 直接 DestroyWindow，不经过这里
+-        WM_CLOSE if !a.root.closable => 0,
++        // ui.set_close_hides(true)：主窗口藏起来，下一轮循环里真正隐藏，应用接着运行
++        WM_CLOSE if !a.root.close_request() => { a.dirty = true; 0 }
+         WM_SYSCOMMAND if !a.root.closable && (wp as u32 & 0xFFF0) == SC_CLOSE => 0,
+         // 系统菜单弹出前系统会按窗口状态刷新各项（还原 / 最大化…）：之后再把“关闭”置灰一次
+         WM_INITMENUPOPUP => { let r = (a.u.DefWindowProcW)(hwnd, msg, wp, lp); if (lp >> 16) & 0xFFFF != 0 && !a.root.closable { sync_close_menu(a, wp as isize); } r }
+@@ -1029,6 +1032,17 @@
+         }),
+     }
+ }
++/// 窗口所在屏幕的工作区（不含任务栏）
++fn work_area(u: &User32, hwnd: HWND) -> RECT {
++    let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
++    unsafe { (u.GetMonitorInfoW)((u.MonitorFromWindow)(hwnd, 2), &mut mi) };
++    mi.rcWork
++}
++/// 工作区右下角、离边 margin 像素
++fn corner_of(wa: RECT, ww: i32, wh: i32, margin: f32) -> (i32, i32) {
++    let m = margin.round() as i32;
++    ((wa.right - ww - m).max(wa.left), (wa.bottom - wh - m).max(wa.top))
++}
+ /// 主窗口的子窗口表与真正的窗口对齐：表里没了的销毁，新出现的创建，标题变了的更新
+ fn sync_kids() {
+     let Some(main) = w() else { return };
+@@ -1046,6 +1060,16 @@
+                 let t = wide(&crate::i18n::tr(&cfg.title));
+                 if let Some(f) = kw.u.SetWindowTextW { unsafe { f(kw.hwnd, t.as_ptr()); } }
+             }
++            // 无边框窗口的配置尺寸变了：跟着改；放在右下角的，右下角不动
++            if kw.size_set != cfg.size && kw.frameless {
++                kw.size_set = cfg.size;
++                let (hwnd, scale, setpos) = (kw.hwnd, kw.scale, kw.u.SetWindowPos);
++                let (ww, wh) = ((cfg.size.0 * scale).round() as i32, (cfg.size.1 * scale).round() as i32);
++                let at = cfg.corner.map(|margin| { let wa = work_area(&kw.u, hwnd); corner_of(wa, ww, wh, margin * scale) });
++                let (x, y) = at.unwrap_or((0, 0));
++                // SWP_NOZORDER | SWP_NOACTIVATE（没有指定位置时加 SWP_NOMOVE）。会同步发来 WM_SIZE，不跨着它持有引用
++                unsafe { setpos(hwnd, 0, x, y, ww, wh, 0x0004 | 0x0010 | if at.is_none() { 0x0002 } else { 0 }); }
++            }
+             continue;
+         }
+         let Some(kw) = w().and_then(|m| create_kid(m, *id, cfg)) else { continue };
+@@ -1067,7 +1091,7 @@
+     // 否则激活时系统会把标题栏画到客户区上（见 WM_NCACTIVATE）
+     let comp = Dwm::load().and_then(|d| d.DwmIsCompositionEnabled).map(|f| { let mut b: BOOL = 0; unsafe { f(&mut b) >= 0 && b != 0 } }).unwrap_or(false);
+     let style: u32 = if cfg.frameless { 0x8000_0000 | 0x0004_0000 | if comp { 0x00C0_0000 } else { 0 } | 0x0008_0000 | 0x0002_0000 } else if cfg.resizable { 0x00CF_0000 } else { 0x00CA_0000 };
+-    let ex: u32 = if cfg.topmost { 0x0000_0008 } else { 0 } | if cfg.owned { 0 } else { 0x0004_0000 };
++    let ex: u32 = if cfg.topmost { 0x0000_0008 } else { 0 } | if cfg.tool { 0x0000_0080 } else if cfg.owned { 0 } else { 0x0004_0000 };
+     let owner = if cfg.owned { main.hwnd } else { 0 };
+     let inst = unsafe { GetModuleHandleW(std::ptr::null()) };
+     let cls = wide("FluentRSApp");
+@@ -1090,8 +1114,10 @@
+         let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+         let mon = (u.MonitorFromWindow)(main.hwnd, 2);
+         let wa = if (u.GetMonitorInfoW)(mon, &mut mi) != 0 { mi.rcWork } else { RECT { left: 0, top: 0, right: ww, bottom: wh } };
++        if let Some(margin) = cfg.corner { corner_of(wa, ww, wh, margin * scale) } else {
+         let (cx0, cy0) = if over_main { ((mr.left + mr.right) / 2, (mr.top + mr.bottom) / 2) } else { ((wa.left + wa.right) / 2, (wa.top + wa.bottom) / 2) };
+         ((cx0 - ww / 2).clamp(wa.left, (wa.right - ww).max(wa.left)), (cy0 - wh / 2).clamp(wa.top, (wa.bottom - wh).max(wa.top)))
++        }
+     };
+     unsafe { (u.SetWindowPos)(hwnd, 0, x, y, ww, wh, 0x0004 | 0x0010); }
+     let gpu = if main.gpu.is_some() { Gpu::new(hwnd, 1, 1).ok() } else { None };
+@@ -1101,7 +1127,7 @@
+         qpf: main.qpf, t0: main.t0, gpu, gpu_note: String::new(), paint_rc: None, presented_px: (0, 0), back: None, bgra: Vec::new(),
+         dwm_on: false, mica: false, want_mica: cfg.mica && !cfg.frameless, dwm_theme: None, active: false, recheck: Vec::new(), retry: (f64::INFINITY, 0.25), tracking: false, hi: 0, blink_ms: blink, composing: false, sys_caret: false, dirty: true, last_t: main.last_t, in_modal: false,
+         winmm: None, hires: false, slow: (0, 0.0, 0.0), debug_input: main.debug_input, flag: main.flag.clone(), trace: None, sys_close: true, ime_off: false, psapi: None,
+-        kid: Some(id), swapped: false, dead: false, frameless: cfg.frameless, resizable: cfg.resizable && !cfg.frameless, shown: true, ever_shown: true, title_set: cfg.title.clone(),
++        kid: Some(id), swapped: false, dead: false, frameless: cfg.frameless, resizable: cfg.resizable && !cfg.frameless, shown: true, ever_shown: true, title_set: cfg.title.clone(), size_set: cfg.size,
+         bar_cfg: None, bar_title: String::new(), bar: None, sysmenu: 0, nc_tracking: false };
+     Some(Box::new(kw))
+ }
+@@ -1195,7 +1221,7 @@
+         dwm_on: false, mica: false, want_mica, dwm_theme: None, active: false, recheck: Vec::new(), retry: (f64::INFINITY, 0.25), tracking: false, hi: 0, blink_ms: if blink == 0 || blink == u32::MAX { 530 } else { blink }, composing: false, sys_caret: false, dirty: true, last_t: 0.0, in_modal: false, winmm, hires: false, slow: (0, 0.0, 0.0), debug_input: std::env::var_os("FLUENT_DEBUG_INPUT").is_some(), flag: flag.clone(),
+         trace: std::env::var_os("FLUENT_TRACE").map(|_| Trace::default()), sys_close: true, ime_off: false,
+         psapi: if std::env::var_os("FLUENT_TRACE").is_some() { Psapi::load() } else { None },
+-        kid: None, swapped: false, dead: false, frameless: false, resizable: true, shown: false, ever_shown: false, title_set: String::new(), bar_cfg, bar_title, bar: None, sysmenu: 0, nc_tracking: false };
++        kid: None, swapped: false, dead: false, frameless: false, resizable: true, shown: false, ever_shown: false, title_set: String::new(), size_set: (0.0, 0.0), bar_cfg, bar_title, bar: None, sysmenu: 0, nc_tracking: false };
+     a.root.proxy = Some(Proxy { hwnd, flag });
+     a.root.host = clip_host(&a.u, hwnd);
+     apply_dwm(&mut a);
+diff -ruN a/crates/fluent/src/app/window.rs b/crates/fluent/src/app/window.rs
+--- a/crates/fluent/src/app/window.rs	2026-12-31 23:10:34.397368226 +0000
++++ b/crates/fluent/src/app/window.rs	2026-12-31 23:10:34.436522612 +0000
+@@ -29,9 +29,17 @@
+     pub topmost: bool,
+     /// Win11 云母背景（默认开；无边框窗口不用）
+     pub mica: bool,
++    /// 放在屏幕右下角（工作区内，留出这么宽的边），改大小时右下角不动。None = 主窗口中央（LetRecovery 补丁 0007）
++    pub corner: Option<f32>,
++    /// 工具窗口：不归属主窗口时也不占任务栏按钮（WS_EX_TOOLWINDOW）
++    pub tool: bool,
++    /// 内容四周留多宽；None = 单页窗口的默认值
++    pub pad: Option<f32>,
++    /// 高度跟着内容走，最高这么多（内容更高时滚动）；size 里的高度只用在第一次
++    pub fit: Option<f32>,
+ }
+ impl WindowCfg {
+-    pub fn new(title: &str) -> WindowCfg { WindowCfg { title: title.to_string(), size: (480.0, 360.0), resizable: true, frameless: false, owned: true, topmost: false, mica: true } }
++    pub fn new(title: &str) -> WindowCfg { WindowCfg { title: title.to_string(), size: (480.0, 360.0), resizable: true, frameless: false, owned: true, topmost: false, mica: true, corner: None, tool: false, pad: None, fit: None } }
+     /// 客户区尺寸（DIP）
+     pub fn size(mut self, w: f32, h: f32) -> Self { self.size = (w, h); self }
+     pub fn resizable(mut self, on: bool) -> Self { self.resizable = on; self }
+@@ -39,6 +47,12 @@
+     pub fn owned(mut self, on: bool) -> Self { self.owned = on; self }
+     pub fn topmost(mut self, on: bool) -> Self { self.topmost = on; self }
+     pub fn mica(mut self, on: bool) -> Self { self.mica = on; self }
++    /// 放在屏幕右下角，离边 margin
++    pub fn corner(mut self, margin: f32) -> Self { self.corner = Some(margin); self }
++    pub fn tool(mut self, on: bool) -> Self { self.tool = on; self }
++    pub fn padding(mut self, pad: f32) -> Self { self.pad = Some(pad); self }
++    /// 高度跟着内容走，最高 max
++    pub fn fit_height(mut self, max: f32) -> Self { self.fit = Some(max); self }
+ }
+ 
+ /// 一个子窗口：配置 + 它的 Root。root 平时在这里；平台层处理这个窗口的消息、出帧时临时借走（换进窗口结构里），用完放回
+@@ -117,6 +131,9 @@
+         r.follow_theme(mode, theme, palette);
+         r.title = cfg.title.clone();
+         r.proxy = proxy;
++        r.pad = cfg.pad;
++        r.fits = cfg.fit.is_some();
++        if let Some(max) = cfg.fit { if r.fit_h > 0.0 { k.cfg.size.1 = r.fit_h.ceil().clamp(24.0, max); } }
+         let mut content = Some(content);
+         let fwd = r.build_kid(cx, &mut |ui: &mut Ui| { if let Some(c) = content.take() { c(ui); } });
+         let close = fwd.close_window;
+@@ -145,4 +162,9 @@
+     /// 可以先只显示一个子窗口（启动界面），准备好后再 `set_window_visible(true)`。状态一直保持到下次调用。
+     /// 只对主窗口有效；主窗口隐藏期间关掉了所有子窗口，应用仍在运行，需要应用自己 `quit()` 或重新显示主窗口
+     pub fn set_window_visible(&mut self, on: bool) { self.reqs.window_visible = Some(on); }
++    /// 主窗口现在有没有显示
++    pub fn window_visible(&self) -> bool { self.snap.visible }
++    /// 用户关主窗口时只是把它藏起来，应用继续运行（还有后台任务时用）。藏起来以后 `window_visible()` 为假，
++    /// 什么时候 `quit()`、什么时候再显示由应用决定。每次构建都要按当前情况调用（LetRecovery 补丁 0007）
++    pub fn set_close_hides(&mut self, on: bool) { self.reqs.close_hides = Some(on); }
+ }
+diff -ruN a/crates/fluent/src/controls.rs b/crates/fluent/src/controls.rs
+--- a/crates/fluent/src/controls.rs	2026-12-31 23:10:34.154017266 +0000
++++ b/crates/fluent/src/controls.rs	2026-12-31 23:10:34.429103053 +0000
+@@ -278,7 +278,19 @@
+     pub rev_over: bool, pub rev_pressed: bool,
+     /// 右侧按钮不是清除（×），而是展开列表（˅）：有焦点时一直显示，点了只置 `drop_clicked`，不动文字（LetRecovery 补丁 0005，`Ui::combo` 用）
+     pub drop_button: bool, pub drop_clicked: bool,
++    /// 有列表紧贴着上边 / 下边打开：那一边的两个角是方的（AutoSuggestBoxHelper.KeepInteriorCornersSquare，LetRecovery 补丁 0007）
++    pub joined: Option<Joined>,
++    /// 多行（AcceptsReturn、TextWrapping=Wrap）：显示几行高，0 = 单行。内容更多时上下滚动（LetRecovery 补丁 0007）
++    pub rows: u16,
++    /// 最多几个字，0 = 不限（MaxLength）
++    pub max: usize,
++    top: f32,
++    /// 上下移动时想保持的横坐标
++    goal: Option<f32>,
+ }
++/// 列表贴在输入框的哪一边
++#[derive(Clone, Copy, PartialEq, Eq, Debug)]
++pub enum Joined { Above, Below }
+ /// PasswordBox.PasswordChar 默认值 ●（U+25CF）
+ pub const PASSWORD_CHAR: char = '\u{25CF}';
+ /// RevealButton 的字形与字号：PasswordBox_themeresources.xaml:100 GlyphElement Text U+F78D，FontSize PasswordBoxIconFontSize（:9，12）
+@@ -288,6 +300,43 @@
+ fn caret_x(sh: &Shaped, i: usize) -> f32 { for g in &sh.glyphs { if g.cluster >= i { return g.x; } } sh.width }
+ fn hit(sh: &Shaped, x: f32, len: usize) -> usize { for g in &sh.glyphs { if x < g.x + g.adv * 0.5 { return g.cluster; } } len }
+ fn is_word(c: char) -> bool { c.is_alphanumeric() || c == '_' }
++
++/// 折好的一行：字节范围（不含换行符）和排好的字
++struct TextLine { from: usize, to: usize, sh: Shaped }
++/// 按宽度折行：优先在空格后、汉字之间断开，标点不放在行首；一个词比一行还长时从中间断开
++fn wrapped_lines(cx: &Ctx, text: &str, fs: f32, width: f32) -> Vec<TextLine> {
++    let wide = |c: char| ('\u{2E80}'..='\u{9FFF}').contains(&c) || ('\u{AC00}'..='\u{D7AF}').contains(&c) || ('\u{F900}'..='\u{FFEF}').contains(&c);
++    let hangs = |c: char| "，。、；：！？）】》」』”’…,.;:!?)]}%".contains(c);
++    let mut out = Vec::new();
++    let mut base = 0;
++    for para in text.split('\n') {
++        // 每个字节处的横坐标
++        let sh = cx.fonts.shape(para, fs, 400);
++        let mut xs = vec![sh.width; para.len() + 1];
++        for g in sh.glyphs.iter().rev() { if g.cluster < xs.len() { xs[g.cluster] = g.x; } }
++        for i in (0..para.len()).rev() { if !para.is_char_boundary(i) || !sh.glyphs.iter().any(|g| g.cluster == i) { xs[i] = xs[i + 1]; } }
++        let (mut from, mut cut) = (0, 0);
++        let mut last = ' ';
++        for (i, c) in para.char_indices() {
++            if i > from && !hangs(c) && (last.is_whitespace() || wide(last) || wide(c)) { cut = i; }
++            let end = xs[i + c.len_utf8()];
++            if end - xs[from] > width && i > from && !c.is_whitespace() {
++                let at = if cut > from { cut } else { i };
++                out.push((base + from, base + at));
++                from = at;
++            }
++            last = c;
++        }
++        out.push((base + from, base + para.len()));
++        base += para.len() + 1;
++    }
++    out.into_iter().map(|(from, to)| TextLine { from, to, sh: cx.fonts.shape(&text[from..to], fs, 400) }).collect()
++}
++/// 第几个字节在第几行、横坐标是多少。自动折行处算下一行的开头
++fn place_of(lines: &[TextLine], i: usize) -> (usize, f32) {
++    let row = lines.iter().rposition(|l| l.from <= i).unwrap_or(0);
++    (row, caret_x(&lines[row].sh, i.min(lines[row].to) - lines[row].from))
++}
+ fn word_left(t: &str, i: usize) -> usize {
+     let v: Vec<(usize, char)> = t[..i].char_indices().collect();
+     let mut k = v.len();
+@@ -316,7 +365,7 @@
+     pub fn new(placeholder: &str, header: Option<&str>, text: &str, width: f32) -> TextBox {
+         TextBox { text: text.into(), placeholder: placeholder.into(), header: header.map(|h| h.into()), enabled: true, width, rect: Rect::default(),
+             over: false, focused: false, kbd: false, caret: text.len(), anchor: text.len(), scroll: 0.0, blink0: 0.0, drag: false, del_over: false, del_pressed: false, drop_button: false, drop_clicked: false, undo: Vec::new(), redo: Vec::new(), comp: None,
+-            password: false, reveal_button: true, revealed: false, rev_over: false, rev_pressed: false }
++            password: false, reveal_button: true, revealed: false, rev_over: false, rev_pressed: false, joined: None, rows: 0, max: 0, top: 0.0, goal: None }
+     }
+     /// CommonStates：Disabled > Focused > PointerOver > Normal（无 Pressed 状态，TextBox_themeresources.xaml:254-310）。
+     fn state(&self) -> &'static str { if !self.enabled { "Disabled" } else if self.focused { "Focused" } else if self.over { "PointerOver" } else { "Normal" } }
+@@ -337,11 +386,12 @@
+         let bt = lr_thick(cx.res.v_thick(self.sp(cx, "BorderThickness")).unwrap_or([0.0; 4]), s);
+         let pad = cx.res.v_thick(self.sp(cx, "Padding")).unwrap_or([0.0; 4]);
+         let min_h = cx.res.v_num(self.sp(cx, "MinHeight")).unwrap_or(0.0);
+-        let bh = lr((bt[1] + pad[1] + lh + pad[3] + bt[3]).max(min_h), s);
++        let bh = lr((bt[1] + pad[1] + lh * f32::from(self.rows.max(1)) + pad[3] + bt[3]).max(min_h), s);
+         let boxr = Rect::new(self.rect.x, y, self.rect.w, bh);
+         let dw = attr(TS, "DeleteButton", "Width").and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
+         // CanInvokeDeleteButton（TextBox.cpp:852-862）+ 宽度 > 5em（TextBox.cpp:286-298）
+-        let show = self.enabled && self.focused && (self.drop_button || !self.text.is_empty()) && self.rect.w > fs * 5.0;
++        // 多行的没有清除按钮（同处：要求 AcceptsReturn=False、TextWrapping=NoWrap）
++        let show = self.rows == 0 && self.enabled && self.focused && (self.drop_button || !self.text.is_empty()) && self.rect.w > fs * 5.0;
+         // 密码模式：模板第 1 列没有 DeleteButton，是 RevealButton（PasswordBox_themeresources.xaml:193），显示条件同上
+         // （PasswordBox.IsPasswordRevealButtonEnabled 文档：取决于显示模式、最小宽度、是否有焦点、是否至少有一个字符）；
+         // 宽度跟随高度（PasswordBox_Partial.cpp:817-836 OnRevealButtonSizeChanged：Width = 新的 Height）
+@@ -374,9 +424,11 @@
+         let bg = cx.res.v_brush(self.p(cx, "BorderElement", "Background"));
+         let bb = cx.res.v_brush(self.p(cx, "BorderElement", "BorderBrush"));
+         let bt = lr_thick(cx.res.v_thick(self.p(cx, "BorderElement", "BorderThickness")).unwrap_or([0.0; 4]), s);
+-        let cr = cx.res.v_corner(self.p(cx, "BorderElement", "CornerRadius")).unwrap_or([0.0; 4]);
++        let mut cr = cx.res.v_corner(self.p(cx, "BorderElement", "CornerRadius")).unwrap_or([0.0; 4]);
++        match self.joined { Some(Joined::Above) => { cr[0] = 0.0; cr[1] = 0.0; } Some(Joined::Below) => { cr[2] = 0.0; cr[3] = 0.0; } None => {} }
+         paint_border(cv, &BorderSpec { rect: l.boxr, thickness: bt, corner: cr, background: bg.as_ref(), border: bb.as_ref(), bg_outer: false });
+         let fg = solid(cx, self.p(cx, "ContentElement", "Foreground"));
++        if self.rows > 0 { return self.paint_lines(cv, cx, &l, fg); }
+         // 组字期间显示的文字 = 正文在插入点处插入组字串；插入点移到组字串内的光标处
+         let (dtext, dcaret, comp) = self.display();
+         let sh = cx.fonts.shape(&dtext, l.fs, 400);
+@@ -523,6 +575,12 @@
+     pub fn caret_rect(&self, cx: &Ctx) -> Rect {
+         let l = self.lay(cx);
+         let (dtext, dcaret, comp) = self.display();
++        if self.rows > 0 {
++            let lines = wrapped_lines(cx, &dtext, l.fs, l.area.w);
++            let (row, x) = place_of(&lines, comp.map(|c| c.0).unwrap_or(dcaret));
++            let y = (l.area.y + row as f32 * l.lh - self.top).clamp(l.area.y, (l.area.bottom() - l.lh).max(l.area.y));
++            return Rect::new((l.area.x + x).min(l.area.right()), y, 1.0, l.lh);
++        }
+         let sh = cx.fonts.shape(&dtext, l.fs, 400);
+         let at = comp.map(|c| c.0).unwrap_or(dcaret);
+         let x = (l.area.x - self.scroll + caret_x(&sh, at)).clamp(l.area.x, l.area.x + l.area.w.max(0.0));
+@@ -534,7 +592,7 @@
+         if !l.boxr.contains(x, y) || l.del.or(l.rev).map(|d| d.contains(x, y)).unwrap_or(false) { return false; }
+         // 悬停在已选中的文字上时用箭头（RichEdit 选区拖放语义）
+         let (a, b) = (self.caret.min(self.anchor), self.caret.max(self.anchor));
+-        if self.focused && a != b {
++        if self.focused && a != b && self.rows == 0 {
+             let sh = cx.fonts.shape(&self.shown(), l.fs, 400);
+             let tx = l.area.x - self.scroll;
+             let (x0, x1) = (tx + caret_x(&sh, self.to_disp(a)), tx + caret_x(&sh, self.to_disp(b)));
+@@ -542,6 +600,105 @@
+         }
+         true
+     }
++    // ── 多行 ──────────────────────────────────────────
++    /// 指针处是第几个字节
++    fn index_at(&self, cx: &Ctx, l: &Lay, x: f32, y: f32) -> usize {
++        let ds = self.shown();
++        if self.rows == 0 { return self.from_disp(hit(&cx.fonts.shape(&ds, l.fs, 400), x - (l.area.x - self.scroll), ds.len())); }
++        let lines = wrapped_lines(cx, &ds, l.fs, l.area.w);
++        let row = ((y - l.area.y + self.top) / l.lh).floor().max(0.0) as usize;
++        let line = &lines[row.min(lines.len() - 1)];
++        line.from + hit(&line.sh, x - l.area.x, line.to - line.from)
++    }
++    /// 只有多行才特别处理的键：回车换行、上下移动、到行首行尾。别的返回 None
++    fn line_key(&mut self, cx: &Ctx, l: &Lay, vk: u32, shift: bool, ctrl: bool) -> Option<bool> {
++        if vk == 0x0D { self.goal = None; let before = self.text.len(); self.insert("\n"); return Some(self.text.len() != before); }
++        if !matches!(vk, 0x21..=0x24 | 0x26 | 0x28) || (ctrl && matches!(vk, 0x23 | 0x24)) { return None; }
++        let lines = wrapped_lines(cx, &self.text, l.fs, l.area.w);
++        let (row, x) = place_of(&lines, self.caret);
++        let to = match vk {
++            0x24 => { self.goal = None; lines[row].from }
++            0x23 => { self.goal = None; lines[row].to }
++            _ => {
++                let by = if matches!(vk, 0x21 | 0x22) { usize::from(self.rows) } else { 1 };
++                let up = matches!(vk, 0x21 | 0x26);
++                let want = *self.goal.get_or_insert(x);
++                if up && row == 0 { 0 } else if !up && row + 1 == lines.len() { self.text.len() } else {
++                    let line = &lines[if up { row.saturating_sub(by) } else { (row + by).min(lines.len() - 1) }];
++                    line.from + hit(&line.sh, want, line.to - line.from)
++                }
++            }
++        };
++        self.mv(to, shift);
++        Some(false)
++    }
++    /// 滚轮：还能滚就返回 true
++    pub fn wheel_lines(&mut self, cx: &Ctx, d: f32) -> bool {
++        let l = self.lay(cx);
++        let most = (wrapped_lines(cx, &self.text, l.fs, l.area.w).len() as f32 * l.lh - l.area.h).max(0.0);
++        let to = (self.top - d * 3.0 * l.lh).clamp(0.0, most);
++        let moved = (to - self.top).abs() > 0.01;
++        self.top = to;
++        // 滚走以后光标可以不在画面里；下次打字再滚回来
++        self.goal = Some(f32::NAN);
++        moved
++    }
++    fn paint_lines(&mut self, cv: &mut Canvas, cx: &Ctx, l: &Lay, fg: u32) {
++        let s = cx.scale;
++        let (dtext, dcaret, comp) = self.display();
++        let lines = wrapped_lines(cx, &dtext, l.fs, l.area.w);
++        let (row, x) = place_of(&lines, dcaret);
++        let tall = lines.len() as f32 * l.lh;
++        // 光标总在画面里（用滚轮翻看的时候除外）
++        if self.goal.is_none_or(|g| !g.is_nan()) {
++            let y = row as f32 * l.lh;
++            self.top = self.top.min(y).max(y + l.lh - l.area.h);
++        }
++        self.top = lr(self.top.clamp(0.0, (tall - l.area.h).max(0.0)), s);
++        let view = Rect::new(l.area.x, l.clip.y, l.area.w + 1.0, l.clip.h);
++        let clip = if tall > l.area.h + 0.5 { Some(view) } else { None };
++        if dtext.is_empty() {
++            let pc = solid(cx, self.p(cx, "PlaceholderTextContentPresenter", "Foreground"));
++            for (i, line) in wrapped_lines(cx, &self.placeholder, l.fs, l.area.w).iter().enumerate() {
++                cx.fonts.draw(cv, &line.sh, l.area.x, l.area.y + i as f32 * l.lh + l.asc, pc, Some(view));
++            }
++        }
++        let (a, b) = if self.focused && comp.is_none() { self.sel() } else { (0, 0) };
++        let hc = solid(cx, self.sp(cx, "SelectionHighlightColor"));
++        let sel_fg = cx.res.brush("TextOnAccentFillColorSelectedTextBrush").and_then(|b| b.solid()).unwrap_or(fg);
++        for (i, line) in lines.iter().enumerate() {
++            let y = l.area.y + i as f32 * l.lh - self.top;
++            if y + l.lh < l.clip.y || y > l.clip.bottom() { continue; }
++            let (p, q) = (a.clamp(line.from, line.to), b.clamp(line.from, line.to));
++            if a < b && a <= line.to && b > line.from {
++                // 选到了行尾的换行：多涂半个字宽，看得出空行也选中了
++                let tail = if b > line.to { l.fs * 0.35 } else { 0.0 };
++                let (x0, x1) = (caret_x(&line.sh, p - line.from), caret_x(&line.sh, q - line.from) + tail);
++                let r = Rect::new(l.area.x + x0, y.max(l.clip.y), x1 - x0, (y + l.lh).min(l.clip.bottom()) - y.max(l.clip.y));
++                if r.w > 0.0 && r.h > 0.0 { cv.fill_rect(r, hc); }
++            }
++            cx.fonts.draw_sel(cv, &line.sh, l.area.x, y + l.asc, fg, sel_fg, (p - line.from, q - line.from), clip);
++            // 组字：下面画一条线
++            if let Some((c0, c1)) = comp {
++                let (p, q) = (c0.clamp(line.from, line.to), c1.clamp(line.from, line.to));
++                if p < q {
++                    let (x0, x1) = (caret_x(&line.sh, p - line.from), caret_x(&line.sh, q - line.from));
++                    cv.fill_rect(Rect::new(l.area.x + x0, lr(y + l.lh - 1.0, s), x1 - x0, 1.0 / s), fg);
++                }
++            }
++        }
++        if self.focused && (self.caret == self.anchor || comp.is_some()) && self.blink_on(cx) {
++            let y = l.area.y + row as f32 * l.lh - self.top;
++            if y > l.clip.y - 1.0 && y + l.lh < l.clip.bottom() + 1.0 { cv.fill_rect(Rect::new(((l.area.x + x) * s).round() / s, y, 1.0 / s, l.lh), fg); }
++        }
++        // 滚动位置：右边一条细线
++        if tall > l.area.h + 0.5 {
++            let (k, r) = (l.area.h / tall, l.clip);
++            let h = (r.h * k).max(16.0);
++            let y = r.y + (r.h - h - 4.0) * (self.top / (tall - l.area.h)).clamp(0.0, 1.0) + 2.0;
++            crate::app::draw::fill_rrect(cv, Rect::new(r.right() - 5.0, y, 2.0, h), 1.0, crate::app::draw::col(cx, "ControlStrongFillColorDefaultBrush", 0x72000000));
++        }
++    }
+     /// 失去焦点（含切页）：丢掉残留的组字显示——平台层已让输入法上屏（win32.rs finish_ime），之后的组字消息不再属于本控件
+     pub fn set_focus(&mut self, f: bool, kbd: bool, now: f64) { self.focused = f; self.kbd = kbd; self.blink0 = now; if !f { self.drag = false; self.comp = None; } }
+     /// 密码模式不记撤消（PasswordBox 的右键菜单只有粘贴 / 全选，TextCommandBarFlyout.cpp:496-511；也不在内存里留旧密码）
+@@ -559,17 +716,21 @@
+                     Cmd::Undo => { self.key(0x5A, false, true, host); } Cmd::Redo => self.redo_once(), Cmd::SelectAll => { self.key(0x41, false, true, host); } }
+     }
+     /// 右键：点在选区外则把插入点移到点击处，点在选区内保留选区。
+-    pub fn context_click(&mut self, cx: &Ctx, x: f32) {
++    pub fn context_click(&mut self, cx: &Ctx, x: f32, y: f32) {
+         let l = self.lay(cx);
+-        let ds = self.shown();
+-        let sh = cx.fonts.shape(&ds, l.fs, 400);
+-        let i = self.from_disp(hit(&sh, x - (l.area.x - self.scroll), ds.len()));
++        let i = self.index_at(cx, &l, x, y);
+         let (a, b) = self.sel();
+         if !(a != b && i >= a && i <= b) { self.caret = i; self.anchor = i; }
+     }
+     fn sel(&self) -> (usize, usize) { (self.caret.min(self.anchor), self.caret.max(self.anchor)) }
+     fn insert(&mut self, t: &str) {
+-        let t: String = t.chars().filter(|c| !c.is_control()).collect();
++        let multi = self.rows > 0;
++        let mut t: String = t.chars().filter(|c| !c.is_control() || (multi && *c == '\n')).collect();
++        if self.max > 0 {
++            let (a, b) = self.sel();
++            let room = self.max.saturating_sub(self.text.chars().count() - self.text[a..b].chars().count());
++            t = t.chars().take(room).collect();
++        }
+         if t.is_empty() { return; }
+         self.push_undo();
+         let (a, b) = self.sel();
+@@ -608,7 +769,7 @@
+             0x43 | 0x58 | 0x5A | 0x59 if ctrl && self.password => false,
+             0x43 if ctrl => { let (a, b) = self.sel(); if a != b { (host.clip_set)(&self.text[a..b]); } false }
+             0x58 if ctrl => { let (a, b) = self.sel(); if a != b { (host.clip_set)(&self.text[a..b]); self.push_undo(); self.text.replace_range(a..b, ""); self.caret = a; self.anchor = a; } true }
+-            0x56 if ctrl => { if let Some(t) = (host.clip_get)() { let t: String = t.chars().filter(|c| *c != '\r' && *c != '\n').collect(); self.insert(&t); } true }
++            0x56 if ctrl => { if let Some(t) = (host.clip_get)() { let multi = self.rows > 0; let t: String = t.chars().filter(|c| *c != '\r' && (multi || *c != '\n')).collect(); self.insert(&t); } true }
+             0x5A if ctrl => { if let Some((t, c)) = self.undo.pop() { self.redo.push((self.text.clone(), self.caret)); self.text = t; self.caret = c.min(self.text.len()); self.anchor = self.caret; } true }
+             0x59 if ctrl => { self.redo_once(); true }
+             _ => false,
+@@ -624,7 +785,7 @@
+                 self.rev_over = l.rev.map(|d| d.contains(*x, *y)).unwrap_or(false);
+                 // 按住显示密码按钮时移出按钮：IsPressed 变假 → 恢复圆点（PasswordBox_Partial.cpp:919-940 按 IsPressed 调 RevealPassword）
+                 if self.rev_pressed { self.revealed = self.rev_over; }
+-                if self.drag { let ds = self.shown(); let sh = cx.fonts.shape(&ds, l.fs, 400); self.caret = self.from_disp(hit(&sh, *x - (l.area.x - self.scroll), ds.len())); self.blink0 = cx.now; }
++                if self.drag { self.caret = self.index_at(cx, &l, *x, *y); self.blink0 = cx.now; }
+                 false
+             }
+             Input::Down(x, y, clicks) => {
+@@ -633,9 +794,8 @@
+                 if !l.boxr.contains(*x, *y) { return false; }
+                 // 组字中单击：平台层先让输入法上屏（CPS_COMPLETE）再派发这次按下；残留的组字显示一并清掉
+                 self.comp = None;
+-                let ds = self.shown();
+-                let sh = cx.fonts.shape(&ds, l.fs, 400);
+-                let i = self.from_disp(hit(&sh, *x - (l.area.x - self.scroll), ds.len()));
++                self.goal = None;
++                let i = self.index_at(cx, &l, *x, *y);
+                 // 双击选词；密码模式选全部（不暴露词边界）
+                 if *clicks >= 2 { let (a, b) = if self.password { (0, self.text.len()) } else { word_at(&self.text, i) }; self.anchor = a; self.caret = b; } else { self.caret = i; self.anchor = i; self.drag = true; }
+                 self.blink0 = cx.now;
+@@ -662,7 +822,12 @@
+                 self.blink0 = cx.now;
+                 true
+             }
+-            Input::Key { vk, down: true, shift, ctrl } => { let r = self.key(*vk, *shift, *ctrl, host); self.blink0 = cx.now; r }
++            Input::Key { vk, down: true, shift, ctrl } => {
++                self.blink0 = cx.now;
++                if self.rows > 0 { if let Some(changed) = self.line_key(cx, &l, *vk, *shift, *ctrl) { return changed; } }
++                self.goal = None;
++                self.key(*vk, *shift, *ctrl, host)
++            }
+             _ => false,
+         }
+     }
+@@ -688,7 +853,8 @@
+     pub fn vis(&self, v: &mut V, cx: &Ctx) {
+         v.s(&self.text).s(&self.placeholder).r(self.rect).b(self.enabled).b(self.over).b(self.focused).b(self.kbd)
+             .u(self.caret as u64).u(self.anchor as u64).f(self.scroll).b(self.del_over).b(self.del_pressed).b(self.focused && self.blink_on(cx))
+-            .b(self.password).b(self.reveal_button).b(self.revealed).b(self.rev_over).b(self.rev_pressed);
++            .b(self.password).b(self.reveal_button).b(self.revealed).b(self.rev_over).b(self.rev_pressed)
++            .u(match self.joined { None => 0, Some(Joined::Above) => 1, Some(Joined::Below) => 2 }).u(u64::from(self.rows)).f(self.top);
+         if let Some((c, a, k)) = &self.comp { v.s(c).u(*k as u64); for x in a { v.u(*x as u64); } }
+     }
+ }
+diff -ruN a/crates/fluent/src/dialog.rs b/crates/fluent/src/dialog.rs
+--- a/crates/fluent/src/dialog.rs	2026-12-31 23:10:34.154195525 +0000
++++ b/crates/fluent/src/dialog.rs	2026-12-31 23:10:34.429224309 +0000
+@@ -361,7 +361,7 @@
+                 None
+             }
+             Input::Key { vk: 0x1B, down: true, .. } => Some(0),
+-            Input::Key { vk: 0x0D, down: true, .. } if self.focus.is_none() => Some(self.default_btn),
++            Input::Key { vk: 0x0D, down: true, .. } if self.focus.is_none() && self.default_btn < 3 => Some(self.default_btn),
+             Input::Key { .. } => { if let Some(i) = self.focus { if self.buttons[i].0.input(&le) { return Some(self.buttons[i].1); } } None }
+             _ => None,
+         }
+diff -ruN a/crates/fluent/src/ext_b/combobox.rs b/crates/fluent/src/ext_b/combobox.rs
+--- a/crates/fluent/src/ext_b/combobox.rs	2026-12-31 23:10:34.398741756 +0000
++++ b/crates/fluent/src/ext_b/combobox.rs	2026-12-31 23:10:34.437486688 +0000
+@@ -47,12 +47,23 @@
+     epad: [f32; 4], ebt: [f32; 4] }
+ /// 浮层几何（页面局部坐标）：PopupBorder 矩形、ScrollViewer 视口、内容高（含 ItemsPresenter 外边距）、最大滚动量
+ #[derive(Clone, Copy)]
+-struct Geom { rect: Rect, view: Rect, content_h: f32, max_scroll: f32 }
++struct Geom { rect: Rect, view: Rect, content_h: f32, max_scroll: f32,
++    /// 看得见的部分：贴着输入框时比 rect 少一截（LIP）
++    shown: Rect }
+ 
+ /// 次要文字的字号，以及它与条目文字之间至少留多宽
+ const NOTE_FS: f32 = 12.0;
+ const NOTE_GAP: f32 = 24.0;
+ 
++/// 贴着输入框的列表（`attach`）：照 Windows 资源管理器地址栏的下拉列表实测。每项高 40，最多显示 9 项；
++/// 浮层在输入框后面多伸出一截（LIP，裁掉不显示），看起来就是靠输入框的两个角是方的
++const ATTACH_ITEM_H: f32 = 40.0;
++const ATTACH_ROWS: f32 = 9.0;
++const LIP: f32 = 8.0;
++/// 列表最下面那一行说明（“正在查找…”）的高度
++const FOOT_H: f32 = 40.0;
++const FOOT_RING: f32 = 16.0;
++
+ pub struct ComboBox {
+     pub rect: Rect, pub header: Option<String>, pub placeholder: String, pub items: Vec<String>, pub selected: Option<usize>,
+     /// 显式宽度（0 = 自动：MinWidth 与内容取大）
+@@ -80,6 +91,13 @@
+     pub no_close_anim: bool, pub below: bool, pub max_drop_h: Option<f32>, pub touch: bool,
+     /// 下拉项右侧的次要文字（框架扩展）：与 items 一一对应，可以比 items 短
+     pub notes: Vec<String>,
++    /// 贴着输入框、和输入框一样宽（框架扩展，与 below 一起用）；放不下的文字省略中间一段，不加宽浮层
++    pub attach: bool,
++    /// 列表最下面一行说明，以及前面要不要转圈（框架扩展）
++    pub foot: Option<(String, bool)>,
++    ring: crate::progress::ProgressRing,
++    /// 省略以后的条目文字，与 items 一一对应；键是条目、次要文字和宽度
++    fitted: Vec<String>, fitted_key: u64,
+     /// 按下选中项的时刻：SelectedPressed 状态 PillTransform.ScaleY → ComboBoxItemPillMinScale（:725-728）
+     press_t: f64,
+ }
+@@ -91,7 +109,8 @@
+             vp: Rect::new(-1e5, -1e5, 2e5, 2e5), met: Met::default(), popup_w: 0.0,
+             closing: None, dscroll: 0.0, dsmooth: None, dbar: ScrollBar::new(true), bar_until: 0.0, glyph: IconState::new(),
+             editable: false, ed: LineEdit::new(), over_text: false, over_ov: false, pressed_ov: false, custom: None, submitted: None, request: None, shadow: Default::default(), search: None, prev_value: (None, None), comp: None,
+-            no_close_anim: false, below: false, max_drop_h: None, touch: false, notes: Vec::new(), press_t: -10.0 }
++            no_close_anim: false, below: false, max_drop_h: None, touch: false, notes: Vec::new(), press_t: -10.0,
++            attach: false, foot: None, ring: crate::progress::ProgressRing::new(true), fitted: Vec::new(), fitted_key: 0 }
+     }
+     pub fn is_open(&self) -> bool { self.open }
+     /// 当前值的文字：选中项，或可编辑模式下的自定义值
+@@ -221,19 +240,23 @@
+         let content_h = m.pop_cm[1] + n * m.item_h + m.pop_cm[3];
+         let max_h = self.max_drop_h.unwrap_or(m.max_h);
+         if self.below {
+-            // 框架扩展：浮层在面板下方 4 DIP（下方放不下且上方更宽裕时放到上方），宽度与左对齐规则同下
+-            let (below, above) = (self.vp.bottom() - face.bottom() - 4.0, face.y - 4.0 - self.vp.y);
+-            let up = below < content_h + m.pop_bt[1] + m.pop_bt[3] && above > below;
++            // 框架扩展：浮层在面板下方 4 DIP（下方放不下且上方更宽裕时放到上方），宽度与左对齐规则同下。attach：紧贴面板、宽度相同
++            let (gap, lip) = if self.attach { (0.0, LIP) } else { (4.0, 0.0) };
++            let foot = if self.foot.is_some() { FOOT_H } else { 0.0 };
++            let edge = m.pop_bt[1] + m.pop_bt[3] + foot;
++            let (below, above) = (self.vp.bottom() - face.bottom() - gap, face.y - gap - self.vp.y);
++            let up = below < content_h.min(max_h - edge) + edge && above > below;
+             let room = if up { above } else { below };
+-            let view_h = content_h.min((max_h.min(room) - m.pop_bt[1] - m.pop_bt[3]).max(0.0));
+-            let h = view_h + m.pop_bt[1] + m.pop_bt[3];
+-            let w = face.w.max(self.popup_w);
++            let view_h = content_h.min((max_h.min(room) - edge).max(0.0));
++            let h = view_h + edge + lip;
++            let w = if self.attach { face.w } else { face.w.max(self.popup_w) };
+             let mut x = face.x;
+             if x + w > self.vp.right() { x = (self.vp.right() - w).max(self.vp.x); }
+-            let top = if up { face.y - 4.0 - h } else { face.bottom() + 4.0 };
++            let top = if up { face.y - gap - h + lip } else { face.bottom() + gap - lip };
+             let rect = Rect::new(lr(x, s), lr(top, s), lr(w, s), lr(h, s));
+-            let view = Rect::new(rect.x + m.pop_bt[0], rect.y + m.pop_bt[1], (rect.w - m.pop_bt[0] - m.pop_bt[2]).max(0.0), view_h);
+-            return Geom { rect, view, content_h, max_scroll: (content_h - view_h).max(0.0) };
++            let shown = if up { Rect::new(rect.x, rect.y, rect.w, rect.h - lip) } else { Rect::new(rect.x, rect.y + lip, rect.w, rect.h - lip) };
++            let view = Rect::new(rect.x + m.pop_bt[0], shown.y + m.pop_bt[1], (rect.w - m.pop_bt[0] - m.pop_bt[2]).max(0.0), view_h);
++            return Geom { rect, view, content_h, max_scroll: (content_h - view_h).max(0.0), shown };
+         }
+         let inner_max = (max_h.min(self.vp.h) - m.pop_bt[1] - m.pop_bt[3]).max(0.0);
+         let view_h = content_h.min(inner_max);
+@@ -247,7 +270,7 @@
+         if x + w > self.vp.right() { x = (self.vp.right() - w).max(self.vp.x); }
+         let rect = Rect::new(lr(x, s), lr(top, s), lr(w, s), lr(h, s));
+         let view = Rect::new(rect.x + m.pop_bt[0], rect.y + m.pop_bt[1], (rect.w - m.pop_bt[0] - m.pop_bt[2]).max(0.0), view_h);
+-        Geom { rect, view, content_h, max_scroll: (content_h - view_h).max(0.0) }
++        Geom { rect, view, content_h, max_scroll: (content_h - view_h).max(0.0), shown: rect }
+     }
+     fn item_rect(&self, g: &Geom, i: usize) -> Rect {
+         let m = self.met;
+@@ -259,14 +282,15 @@
+         (0..self.items.len()).find(|&i| self.item_rect(&g, i).contains(x, y))
+     }
+     fn open_dd(&mut self, now: f64, kbd: bool) {
+-        if self.items.is_empty() { return; }
++        if self.items.is_empty() && self.foot.is_none() { return; }
+         self.open = true; self.closing = None; self.t_open = now; self.kbd_open = kbd; self.pressed = false;
+         self.hl = if kbd { Some(self.selected.unwrap_or(0)) } else { None };
+         // 放不下时：滚动列表，使选中项的中线落在面板中线上（夹到可滚动范围内）
+         self.dsmooth = None;
+         self.dscroll = 0.0;
+         let g = self.geom();
+-        if g.max_scroll > 0.0 {
++        if self.below { if let Some(i) = self.selected { self.reveal(i); } }
++        else if g.max_scroll > 0.0 {
+             let m = self.met;
+             let face = self.face();
+             let c = m.pop_cm[1] + self.selected.unwrap_or(0) as f32 * m.item_h + m.item_h * 0.5;
+@@ -280,7 +304,7 @@
+     }
+     /// 展开 / 收起的可见带（页面局部 y 范围）与浮层不透明度（见 OPEN_MS 处的说明）
+     fn band(&self, g: &Geom, now: f64, anim: bool) -> (f32, f32, f32) {
+-        let r = g.rect;
++        let r = g.shown;
+         let h = r.h.max(1e-3);
+         let face = self.face();
+         // 下方弹出：以靠近面板的那条边为展开中心（OffsetFromCenter = ±高 / 2）
+@@ -353,10 +377,11 @@
+         let bt = lr_thick(thick_v(cx, sp(cx, CB, "BorderThickness")), s);
+         let face_h = lr((pad[1] + lh + pad[3]).max(num_k(cx, "ComboBoxMinHeight")), s);
+         let ipad = if self.touch { thick_k(cx, "ComboBoxItemThemeTouchPadding") } else { thick_v(cx, sp(cx, CBI, "Padding")) };
+-        let item_h = lr(ITEM_MARGIN[1] + ipad[1] + lh + ipad[3] + ITEM_MARGIN[3], s);
++        let item_h = lr(if self.attach { ATTACH_ITEM_H } else { ITEM_MARGIN[1] + ipad[1] + lh + ipad[3] + ITEM_MARGIN[3] }, s);
+         let pop_bt = lr_thick(thick_k(cx, "ComboBoxDropdownBorderThickness"), s);
+         let pop_cm = thick_k(cx, "ComboBoxDropdownContentMargin");
+-        let max_h = cx.res.v_num(sp(cx, CB, "MaxDropDownHeight")).unwrap_or(504.0);
++        let max_h = if self.attach { ATTACH_ROWS * item_h + pop_cm[1] + pop_cm[3] + pop_bt[1] + pop_bt[3] + if self.foot.is_some() { FOOT_H } else { 0.0 } }
++            else { cx.res.v_num(sp(cx, CB, "MaxDropDownHeight")).unwrap_or(504.0) };
+         let epad = thick_k(cx, "ComboBoxEditableTextPadding");
+         let ebt = lr_thick(thick_k(cx, "TextControlBorderThemeThickness"), s);
+         self.met = Met { fs, asc, lh, header_h, face_h, pad, bt, item_h, ipad, pop_bt, pop_cm, scale: s, max_h, bar: num_k(cx, "ScrollBarSize"), epad, ebt };
+@@ -366,6 +391,7 @@
+         };
+         let hw = self.header.as_ref().map(|h| lr_ceil(cx.fonts.shape(h, fs, 400).width, s) + hm[0] + hm[2]).unwrap_or(0.0);
+         let iw = self.items.iter().enumerate().map(|(i, t)| cx.fonts.shape(t, fs, 400).width + self.notes.get(i).filter(|n| !n.is_empty()).map(|n| NOTE_GAP + cx.fonts.shape(n, NOTE_FS, 400).width).unwrap_or(0.0)).fold(0.0f32, f32::max);
++        if self.attach { self.fit(cx); }
+         self.popup_w = lr_ceil(iw, s) + ipad[0] + ipad[2] + ITEM_MARGIN[0] + ITEM_MARGIN[2] + pop_bt[0] + pop_bt[2];
+         (lr(w.max(if self.width > 0.0 { 0.0 } else { hw }), s), header_h + face_h)
+     }
+@@ -466,7 +492,7 @@
+     /// 浮层矩形含 ThemeShadow 伸出的范围（DropShadowRecipe Insets）
+     fn popup(&self) -> Option<Rect> {
+         if !(self.open || self.closing.is_some()) { return None; }
+-        let r = self.geom().rect;
++        let r = self.geom().shown;
+         let i = crate::shadow::recipe(crate::shadow::elevation_z(0), crate::res::Theme::Dark).insets;
+         Some(Rect::new(r.x - i[0] - 1.0, r.y - i[1] - 1.0, r.w + i[0] + i[2] + 2.0, r.h + i[1] + i[3] + 2.0))
+     }
+@@ -502,7 +528,7 @@
+     fn wheel(&mut self, x: f32, y: f32, delta: f32, _horiz: bool, cx: &Ctx) -> bool {
+         if !self.open { return false; }
+         let g = self.geom();
+-        if !g.rect.contains(x, y) { return true; }
++        if !g.shown.contains(x, y) { return true; }
+         if g.max_scroll <= 0.0 { return true; }
+         let base = self.dsmooth.map(|d| d.1).unwrap_or(self.dscroll);
+         let to = (base - delta * crate::scroll::WHEEL_LINES * crate::scroll::LINE).clamp(0.0, g.max_scroll);
+@@ -527,7 +553,7 @@
+                     }
+                 }
+                 if self.open {
+-                    if self.geom().rect.contains(x, y) { self.dbar.active_at = cx.now; }
++                    if self.geom().shown.contains(x, y) { self.dbar.active_at = cx.now; }
+                     if let Some(o) = self.dbar.input(e, cx) { self.dscroll = o; self.dsmooth = None; }
+                     if self.dbar.capturing() { return false; }
+                     let h = self.item_at(x, y);
+@@ -538,7 +564,7 @@
+             Input::Down(x, y, _) => {
+                 if self.open {
+                     if self.dbar.hit(cx, x, y) { if let Some(o) = self.dbar.input(e, cx) { self.dscroll = o; self.dsmooth = None; } return false; }
+-                    match self.item_at(x, y) { Some(i) => { self.pressed_item = Some(i); self.press_t = cx.now; } None => { if !self.geom().rect.contains(x, y) { self.close(cx.now); } } }
++                    match self.item_at(x, y) { Some(i) => { self.pressed_item = Some(i); self.press_t = cx.now; } None => { if !self.geom().shown.contains(x, y) { self.close(cx.now); } } }
+                     return false;
+                 }
+                 if self.editable {
+@@ -648,15 +674,15 @@
+                 let ibg = brush_v(cx, Self::iprop(cx, st, "LayoutRoot", "Background"));
+                 let ibb = brush_v(cx, Self::iprop(cx, st, "LayoutRoot", "BorderBrush"));
+                 paint_border(&mut vc, &BorderSpec { rect: lr_, thickness: ibt, corner: icorner, background: ibg.as_ref(), border: ibb.as_ref(), bg_outer: true });
+-                // 选中指示条 Pill（Selected* 状态 Opacity 1；左对齐、竖直居中，ComboBoxItemPill :349）；
++                // 选中指示条 Pill（Selected* 状态 Opacity 1；左对齐、竖直居中，ComboBoxItemPill :349；资源管理器的列表没有）；
+                 // SelectedPressed：PillTransform.ScaleY 在 ComboBoxItemScaleAnimationDuration 内按 KeySpline 0,0,0,1 缩到 ComboBoxItemPillMinScale（:725-728），中心不动
+-                if st.starts_with("Selected") {
++                if st.starts_with("Selected") && !self.attach {
+                     let k = if st == "SelectedPressed" { self.pill_scale(cx) } else { 1.0 };
+                     let h = ph * k;
+                     if let Some(pill) = brush_k(cx, "ComboBoxItemPillFillBrush") { fill_rrect(&mut vc, Rect::new(lr_.x, lr_.y + (lr_.h - h) * 0.5, pw, h), pr, &pill); }
+                 }
+                 let fg = color_v(cx, Self::iprop(cx, st, "ContentPresenter", "Foreground"));
+-                let sh = cx.fonts.shape(&self.items[i], m.fs, 400);
++                let sh = cx.fonts.shape(self.fitted.get(i).filter(|_| self.attach).unwrap_or(&self.items[i]), m.fs, 400);
+                 let ty = lr(lr_.y + m.ipad[1] + (lr_.h - m.ipad[1] - m.ipad[3] - m.lh) * 0.5, s);
+                 // 次要文字靠右，用次要文字颜色；两者放不下时条目文字在它左边截断
+                 let mut tclip = lr_;
+@@ -677,6 +703,37 @@
+             self.dbar.paint(&mut vc, cx);
+             c.blend_from(&vc, 0, 0, vv[0] - clip[0], vv[1] - clip[1], vv[2] - vv[0], vv[3] - vv[1]);
+         }
++        self.paint_foot(c, cx, g);
++    }
++    /// 最下面一行说明：转圈和次要文字
++    fn paint_foot(&mut self, c: &mut Canvas, cx: &Ctx, g: &Geom) {
++        let Some((text, busy)) = &self.foot else { return };
++        let s = cx.scale;
++        let r = Rect::new(g.view.x, g.view.bottom(), g.view.w, FOOT_H);
++        if !self.items.is_empty() { c.fill_rect(Rect::new(r.x, r.y, r.w, 1.0 / s), crate::app::draw::col(cx, "DividerStrokeColorDefaultBrush", 0x0F000000)); }
++        let mut x = r.x + ITEM_MARGIN[0] + self.met.ipad[0];
++        if *busy {
++            self.ring.size = Some(FOOT_RING);
++            self.ring.rect = Rect::new(lr(x, s), lr(r.y + (r.h - FOOT_RING) * 0.5, s), FOOT_RING, FOOT_RING);
++            self.ring.paint(c, cx);
++            x += FOOT_RING + 10.0;
++        }
++        let color = crate::app::draw::col(cx, "TextFillColorSecondaryBrush", 0x9E000000);
++        crate::app::draw::text_ellipsis(c, cx, text, x, r.y, r.h, (r.right() - 16.0 - x).max(0.0), NOTE_FS, 400, color);
++    }
++    /// 贴着输入框时先算好每一项显示什么：放不下就省略中间一段
++    fn fit(&mut self, cx: &Ctx) {
++        let mut v = V::default();
++        v.f(self.width).f(cx.scale);
++        for t in self.items.iter().chain(&self.notes) { v.s(t); }
++        if v.key() == self.fitted_key && self.fitted.len() == self.items.len() { return; }
++        self.fitted_key = v.key();
++        let m = self.met;
++        let room = self.width - m.pop_bt[0] - m.pop_bt[2] - ITEM_MARGIN[0] - ITEM_MARGIN[2] - m.ipad[0] - m.ipad[2];
++        self.fitted = self.items.iter().enumerate().map(|(i, t)| {
++            let note = self.notes.get(i).filter(|n| !n.is_empty()).map_or(0.0, |n| NOTE_GAP + cx.fonts.shape(n, NOTE_FS, 400).width);
++            crate::app::draw::middle_ellipsis(t, &|t| cx.fonts.shape(t, m.fs, 400).width <= room - note)
++        }).collect();
+     }
+     /// SelectedPressed 时 Pill 的 ScaleY（1 → ComboBoxItemPillMinScale）
+     fn pill_scale(&self, cx: &Ctx) -> f32 {
+@@ -705,10 +762,11 @@
+             .b(self.kbd_open).f(self.dscroll).b(self.touch);
+         self.dbar.vis(v, cx);
+         for t in self.items.iter().chain(&self.notes) { v.s(t); }
++        if let Some((text, busy)) = &self.foot { v.s(text); if *busy { v.t(cx.now); } }
+         if (self.pressed_item.is_some() && self.pressed_item == self.selected && cx.now - self.press_t < 0.2) || self.dsmooth.is_some() || (self.open && cx.now < self.bar_until) { v.t(cx.now); }
+     }
+     pub fn popup_animating(&self, now: f64) -> bool {
+-        (self.open && now - self.t_open < OPEN_MS + 0.02) || self.closing.is_some() || self.dsmooth.is_some() || (self.open && now < self.bar_until)
++        (self.open && self.foot.as_ref().is_some_and(|f| f.1)) || (self.open && now - self.t_open < OPEN_MS + 0.02) || self.closing.is_some() || self.dsmooth.is_some() || (self.open && now < self.bar_until)
+             || (self.pressed_item.is_some() && self.pressed_item == self.selected && now - self.press_t < 0.2)
+     }
+     /// 把整个浮层（不含背景与阴影：亚克力底与 ThemeShadow 由合成器给）画到 cv（cv 的坐标系 = 页面局部坐标）
+@@ -743,6 +801,15 @@
+     pub fn set_index(&mut self, i: usize) -> bool { self.select(i) }
+     pub fn face_rect(&self) -> Rect { self.face() }
+     pub fn scroll_offset(&self) -> f32 { self.dscroll }
++    /// 浮层看得见的部分（测试用）
++    #[cfg(test)]
++    pub(crate) fn popup_shown(&self) -> Rect { self.geom().shown }
++    /// 贴着输入框打开时，在它的哪一边
++    pub fn joined(&self) -> Option<crate::controls::Joined> {
++        use crate::controls::Joined;
++        if !self.attach || !self.open { return None; }
++        Some(if self.geom().shown.y >= self.face().bottom() - 1.0 { Joined::Below } else { Joined::Above })
++    }
+     /// 下拉箭头：AnimatedIcon（AnimatedChevronDownSmallVisualSource，12×12，Margin 0,0,14,0，竖直居中，:582）；
+     /// 状态来自视觉状态 Setter DropDownGlyph.(controls:AnimatedIcon.State)（PointerOver / Pressed，:427 等），前景 ComboBoxDropDownGlyphForeground
+     ///（可编辑模式的焦点态改用 EditableModeStates 的 Setter，:530-546）
+diff -ruN a/crates/fluent/src/gen/icons_ext.rs b/crates/fluent/src/gen/icons_ext.rs
+--- a/crates/fluent/src/gen/icons_ext.rs	2026-12-31 23:10:34.413014416 +0000
++++ b/crates/fluent/src/gen/icons_ext.rs	2026-12-31 23:10:34.439327672 +0000
+@@ -132,6 +132,14 @@
+     Icon { segoe: '\u{e767}', file: "ic_fluent_speaker_2_24_regular.svg", size: 24.0, paths: &[IconPath { evenodd: false, figs: &[Fig { start: [15.0, 4.25], closed: true, segs: &[Seg::Cubic([14.998, 3.7587, 14.709, 3.3141, 14.26, 3.1135]), Seg::Cubic([13.812, 2.913, 13.287, 2.9938, 12.92, 3.32]), Seg::Line([8.42, 7.3]), Seg::Cubic([8.2827, 7.4167, 8.1101, 7.4837, 7.93, 7.49]), Seg::Line([4.25, 7.49]), Seg::Cubic([3.01, 7.5, 2.0, 8.5, 2.0, 9.75]), Seg::Line([2.0, 14.25]), Seg::Cubic([2.0, 15.49, 3.0, 16.5, 4.25, 16.5]), Seg::Line([7.93, 16.5]), Seg::Cubic([8.1167, 16.5, 8.2833, 16.563, 8.43, 16.69]), Seg::Line([12.92, 20.68]), Seg::Cubic([13.72, 21.4, 15.0, 20.82, 15.0, 19.75])] }, Fig { start: [9.42, 8.43], closed: false, segs: &[Seg::Line([13.5, 4.81]), Seg::Line([13.5, 19.19]), Seg::Line([9.42, 15.56]), Seg::Cubic([9.0058, 15.202, 8.4775, 15.003, 7.93, 15.0]), Seg::Line([4.25, 15.0]), Seg::Cubic([3.8358, 15.0, 3.5, 14.664, 3.5, 14.25]), Seg::Line([3.5, 9.75]), Seg::Cubic([3.5, 9.33, 3.84, 9.0, 4.25, 9.0]), Seg::Line([7.93, 9.0]), Seg::Cubic([8.48, 9.0, 9.01, 8.8, 9.43, 8.43])] }, Fig { start: [19.0, 5.9], closed: false, segs: &[Seg::Cubic([19.331, 5.6515, 19.801, 5.7186, 20.05, 6.05]), Seg::Cubic([22.667, 9.585, 22.667, 14.415, 20.05, 17.95]), Seg::Cubic([19.889, 18.164, 19.626, 18.277, 19.36, 18.245]), Seg::Cubic([19.094, 18.213, 18.866, 18.041, 18.76, 17.795]), Seg::Cubic([18.655, 17.548, 18.689, 17.264, 18.85, 17.05]), Seg::Cubic([21.067, 14.048, 21.067, 9.9517, 18.85, 6.95]), Seg::Cubic([18.601, 6.6186, 18.669, 6.1485, 19.0, 5.9])] }, Fig { start: [17.15, 8.37], closed: false, segs: &[Seg::Cubic([17.325, 8.274, 17.531, 8.2517, 17.722, 8.308]), Seg::Cubic([17.914, 8.3643, 18.075, 8.4946, 18.17, 8.67]), Seg::Cubic([19.294, 10.748, 19.294, 13.252, 18.17, 15.33]), Seg::Cubic([17.971, 15.695, 17.515, 15.829, 17.15, 15.63]), Seg::Cubic([16.785, 15.431, 16.651, 14.975, 16.85, 14.61]), Seg::Cubic([17.728, 12.981, 17.728, 11.019, 16.85, 9.39]), Seg::Cubic([16.754, 9.2151, 16.732, 9.0091, 16.788, 8.8177]), Seg::Cubic([16.844, 8.6262, 16.975, 8.4651, 17.15, 8.37])] }] }] },
+     // Volume
+     Icon { segoe: '\u{e767}', file: "ic_fluent_speaker_2_48_regular.svg", size: 48.0, paths: &[IconPath { evenodd: false, figs: &[Fig { start: [25.08, 6.42], closed: true, segs: &[Seg::Cubic([25.594, 5.9582, 26.331, 5.8418, 26.962, 6.1227]), Seg::Cubic([27.593, 6.4036, 27.999, 7.0293, 28.0, 7.72]), Seg::Line([28.0, 40.28]), Seg::Cubic([28.0, 41.79, 26.2, 42.59, 25.08, 41.58]), Seg::Line([16.88, 34.22]), Seg::Cubic([16.0, 33.43, 14.88, 33.0, 13.7, 33.0]), Seg::Line([9.0, 33.0]), Seg::Cubic([6.1005, 33.0, 3.75, 30.649, 3.75, 27.75]), Seg::Line([3.75, 20.25]), Seg::Cubic([3.75, 17.35, 6.1, 15.0, 9.0, 15.0]), Seg::Line([13.7, 15.0]), Seg::Cubic([14.87, 15.0, 16.0, 14.57, 16.88, 13.79])] }, Fig { start: [25.5, 9.4], closed: true, segs: &[Seg::Line([18.55, 15.65]), Seg::Cubic([17.215, 16.84, 15.489, 17.498, 13.7, 17.5]), Seg::Line([9.0, 17.5]), Seg::Cubic([7.4812, 17.5, 6.25, 18.731, 6.25, 20.25]), Seg::Line([6.25, 27.75]), Seg::Cubic([6.25, 29.269, 7.4812, 30.5, 9.0, 30.5]), Seg::Line([13.7, 30.5]), Seg::Cubic([15.49, 30.5, 17.21, 31.16, 18.55, 32.36]), Seg::Line([25.5, 38.6])] }, Fig { start: [36.34, 8.4], closed: false, segs: &[Seg::Cubic([36.81, 7.9, 37.6, 7.87, 38.1, 8.34]), Seg::Cubic([38.1, 8.34, 37.77, 8.0, 38.12, 8.34]), Seg::Line([38.13, 8.37]), Seg::Line([38.4, 8.63]), Seg::Cubic([38.573, 8.81, 38.8, 9.0733, 39.08, 9.42]), Seg::Cubic([39.839, 10.357, 40.512, 11.361, 41.09, 12.42]), Seg::Cubic([43.02, 15.973, 44.021, 19.956, 44.0, 24.0]), Seg::Cubic([44.0, 29.05, 42.55, 32.94, 41.1, 35.58]), Seg::Cubic([40.302, 37.028, 39.328, 38.372, 38.2, 39.58]), Seg::Line([38.13, 39.64]), Seg::Line([38.12, 39.65]), Seg::Line([38.11, 39.65]), Seg::Line([38.11, 39.66]), Seg::Line([38.33, 39.44]), Seg::Line([38.1, 39.66]), Seg::Cubic([37.59, 40.059, 36.859, 40.002, 36.416, 39.529]), Seg::Cubic([35.974, 39.055, 35.967, 38.322, 36.4, 37.84]), Seg::Line([36.58, 37.65]), Seg::Line([37.14, 37.01]), Seg::Cubic([37.62, 36.42, 38.26, 35.54, 38.91, 34.37]), Seg::Cubic([40.2, 32.03, 41.5, 28.55, 41.5, 24.0]), Seg::Cubic([41.5, 19.45, 40.2, 15.97, 38.9, 13.63]), Seg::Cubic([38.207, 12.382, 37.368, 11.22, 36.4, 10.17]), Seg::Cubic([36.157, 9.9436, 36.014, 9.6296, 36.002, 9.2975]), Seg::Cubic([35.991, 8.9653, 36.113, 8.6424, 36.34, 8.4])] }, Fig { start: [32.34, 14.4], closed: false, segs: &[Seg::Cubic([32.811, 13.9, 33.596, 13.873, 34.1, 14.34]), Seg::Line([34.12, 14.36]), Seg::Line([34.3, 14.53]), Seg::Cubic([34.42, 14.657, 34.57, 14.827, 34.75, 15.04]), Seg::Cubic([39.284, 20.483, 39.03, 28.456, 34.16, 33.6]), Seg::Line([34.15, 33.62]), Seg::Line([34.12, 33.65]), Seg::Line([34.11, 33.65]), Seg::Line([34.11, 33.66]), Seg::Cubic([33.603, 34.094, 32.844, 34.053, 32.386, 33.566]), Seg::Cubic([31.929, 33.079, 31.935, 32.319, 32.4, 31.84]), Seg::Line([32.41, 31.82]), Seg::Cubic([32.566, 31.675, 32.709, 31.518, 32.84, 31.35]), Seg::Cubic([36.536, 26.906, 36.352, 20.407, 32.41, 16.18]), Seg::Line([32.4, 16.16]), Seg::Cubic([31.897, 15.692, 31.866, 14.906, 32.33, 14.4])] }, Fig { start: [38.11, 8.35], closed: false, segs: &[Seg::Line([38.1, 8.34])] }, Fig { start: [34.08, 14.32], closed: true, segs: &[Seg::Line([34.14, 14.39])] }] }] },
++    // Pause
++    Icon { segoe: '\u{e769}', file: "ic_fluent_pause_16_regular.svg", size: 16.0, paths: &[IconPath { evenodd: false, figs: &[Fig { start: [3.75, 2.0], closed: true, segs: &[Seg::Cubic([2.78, 2.0, 2.0, 2.78, 2.0, 3.75]), Seg::Line([2.0, 12.25]), Seg::Cubic([2.0, 13.22, 2.78, 14.0, 3.75, 14.0]), Seg::Line([5.25, 14.0]), Seg::Cubic([6.22, 14.0, 7.0, 13.22, 7.0, 12.25]), Seg::Line([7.0, 3.75]), Seg::Cubic([7.0, 2.78, 6.22, 2.0, 5.25, 2.0])] }, Fig { start: [3.0, 3.75], closed: true, segs: &[Seg::Cubic([3.0, 3.34, 3.34, 3.0, 3.75, 3.0]), Seg::Line([5.25, 3.0]), Seg::Cubic([5.66, 3.0, 6.0, 3.34, 6.0, 3.75]), Seg::Line([6.0, 12.25]), Seg::Cubic([6.0, 12.66, 5.66, 13.0, 5.25, 13.0]), Seg::Line([3.75, 13.0]), Seg::Cubic([3.3358, 13.0, 3.0, 12.664, 3.0, 12.25])] }, Fig { start: [10.75, 2.0], closed: true, segs: &[Seg::Cubic([9.78, 2.0, 9.0, 2.78, 9.0, 3.75]), Seg::Line([9.0, 12.25]), Seg::Cubic([9.0, 13.22, 9.78, 14.0, 10.75, 14.0]), Seg::Line([12.25, 14.0]), Seg::Cubic([13.22, 14.0, 14.0, 13.22, 14.0, 12.25]), Seg::Line([14.0, 3.75]), Seg::Cubic([14.0, 2.78, 13.22, 2.0, 12.25, 2.0])] }, Fig { start: [10.0, 3.75], closed: true, segs: &[Seg::Cubic([10.0, 3.34, 10.34, 3.0, 10.75, 3.0]), Seg::Line([12.25, 3.0]), Seg::Cubic([12.66, 3.0, 13.0, 3.34, 13.0, 3.75]), Seg::Line([13.0, 12.25]), Seg::Cubic([13.0, 12.66, 12.66, 13.0, 12.25, 13.0]), Seg::Line([10.75, 13.0]), Seg::Cubic([10.336, 13.0, 10.0, 12.664, 10.0, 12.25])] }] }] },
++    // Pause
++    Icon { segoe: '\u{e769}', file: "ic_fluent_pause_20_regular.svg", size: 20.0, paths: &[IconPath { evenodd: false, figs: &[Fig { start: [5.0, 2.0], closed: true, segs: &[Seg::Cubic([3.8954, 2.0, 3.0, 2.8954, 3.0, 4.0]), Seg::Line([3.0, 16.0]), Seg::Cubic([3.0, 17.1, 3.9, 18.0, 5.0, 18.0]), Seg::Line([7.0, 18.0]), Seg::Cubic([8.1046, 18.0, 9.0, 17.105, 9.0, 16.0]), Seg::Line([9.0, 4.0]), Seg::Cubic([9.0, 2.8954, 8.1046, 2.0, 7.0, 2.0])] }, Fig { start: [4.0, 4.0], closed: true, segs: &[Seg::Cubic([4.0, 3.4477, 4.4477, 3.0, 5.0, 3.0]), Seg::Line([7.0, 3.0]), Seg::Cubic([7.5523, 3.0, 8.0, 3.4477, 8.0, 4.0]), Seg::Line([8.0, 16.0]), Seg::Cubic([8.0, 16.552, 7.5523, 17.0, 7.0, 17.0]), Seg::Line([5.0, 17.0]), Seg::Cubic([4.4477, 17.0, 4.0, 16.552, 4.0, 16.0])] }, Fig { start: [13.0, 2.0], closed: true, segs: &[Seg::Cubic([11.895, 2.0, 11.0, 2.8954, 11.0, 4.0]), Seg::Line([11.0, 16.0]), Seg::Cubic([11.0, 17.1, 11.9, 18.0, 13.0, 18.0]), Seg::Line([15.0, 18.0]), Seg::Cubic([16.105, 18.0, 17.0, 17.105, 17.0, 16.0]), Seg::Line([17.0, 4.0]), Seg::Cubic([17.0, 2.8954, 16.105, 2.0, 15.0, 2.0])] }, Fig { start: [12.0, 4.0], closed: true, segs: &[Seg::Cubic([12.0, 3.4477, 12.448, 3.0, 13.0, 3.0]), Seg::Line([15.0, 3.0]), Seg::Cubic([15.552, 3.0, 16.0, 3.4477, 16.0, 4.0]), Seg::Line([16.0, 16.0]), Seg::Cubic([16.0, 16.552, 15.552, 17.0, 15.0, 17.0]), Seg::Line([13.0, 17.0]), Seg::Cubic([12.448, 17.0, 12.0, 16.552, 12.0, 16.0])] }] }] },
++    // Pause
++    Icon { segoe: '\u{e769}', file: "ic_fluent_pause_24_regular.svg", size: 24.0, paths: &[IconPath { evenodd: false, figs: &[Fig { start: [6.25, 3.0], closed: true, segs: &[Seg::Cubic([5.01, 3.0, 4.0, 4.0, 4.0, 5.25]), Seg::Line([4.0, 18.75]), Seg::Cubic([4.0, 19.99, 5.0, 21.0, 6.25, 21.0]), Seg::Line([8.75, 21.0]), Seg::Cubic([9.99, 21.0, 11.0, 20.0, 11.0, 18.75]), Seg::Line([11.0, 5.25]), Seg::Cubic([11.0, 4.01, 10.0, 3.0, 8.75, 3.0])] }, Fig { start: [5.5, 5.25], closed: true, segs: &[Seg::Cubic([5.5, 4.84, 5.84, 4.5, 6.25, 4.5]), Seg::Line([8.75, 4.5]), Seg::Cubic([9.16, 4.5, 9.5, 4.84, 9.5, 5.25]), Seg::Line([9.5, 18.75]), Seg::Cubic([9.5, 19.16, 9.16, 19.5, 8.75, 19.5]), Seg::Line([6.25, 19.5]), Seg::Cubic([5.8358, 19.5, 5.5, 19.164, 5.5, 18.75])] }, Fig { start: [15.25, 3.0], closed: true, segs: &[Seg::Cubic([14.01, 3.0, 13.0, 4.0, 13.0, 5.25]), Seg::Line([13.0, 18.75]), Seg::Cubic([13.0, 19.99, 14.0, 21.0, 15.25, 21.0]), Seg::Line([17.75, 21.0]), Seg::Cubic([18.99, 21.0, 20.0, 20.0, 20.0, 18.75]), Seg::Line([20.0, 5.25]), Seg::Cubic([20.0, 4.01, 19.0, 3.0, 17.75, 3.0])] }, Fig { start: [14.5, 5.25], closed: true, segs: &[Seg::Cubic([14.5, 4.84, 14.84, 4.5, 15.25, 4.5]), Seg::Line([17.75, 4.5]), Seg::Cubic([18.16, 4.5, 18.5, 4.84, 18.5, 5.25]), Seg::Line([18.5, 18.75]), Seg::Cubic([18.5, 19.16, 18.16, 19.5, 17.75, 19.5]), Seg::Line([15.25, 19.5]), Seg::Cubic([14.836, 19.5, 14.5, 19.164, 14.5, 18.75])] }] }] },
++    // Pause
++    Icon { segoe: '\u{e769}', file: "ic_fluent_pause_48_regular.svg", size: 48.0, paths: &[IconPath { evenodd: false, figs: &[Fig { start: [11.75, 6.0], closed: true, segs: &[Seg::Cubic([9.6789, 6.0, 8.0, 7.6789, 8.0, 9.75]), Seg::Line([8.0, 38.25]), Seg::Cubic([8.0, 40.321, 9.6789, 42.0, 11.75, 42.0]), Seg::Line([18.25, 42.0]), Seg::Cubic([20.321, 42.0, 22.0, 40.321, 22.0, 38.25]), Seg::Line([22.0, 9.75]), Seg::Cubic([22.0, 7.6789, 20.321, 6.0, 18.25, 6.0])] }, Fig { start: [10.5, 9.75], closed: true, segs: &[Seg::Cubic([10.5, 9.06, 11.06, 8.5, 11.75, 8.5]), Seg::Line([18.25, 8.5]), Seg::Cubic([18.94, 8.5, 19.5, 9.06, 19.5, 9.75]), Seg::Line([19.5, 38.25]), Seg::Cubic([19.5, 38.94, 18.94, 39.5, 18.25, 39.5]), Seg::Line([11.75, 39.5]), Seg::Cubic([11.06, 39.5, 10.5, 38.94, 10.5, 38.25])] }, Fig { start: [29.75, 6.0], closed: true, segs: &[Seg::Cubic([27.679, 6.0, 26.0, 7.6789, 26.0, 9.75]), Seg::Line([26.0, 38.25]), Seg::Cubic([26.0, 40.321, 27.679, 42.0, 29.75, 42.0]), Seg::Line([36.25, 42.0]), Seg::Cubic([38.321, 42.0, 40.0, 40.321, 40.0, 38.25]), Seg::Line([40.0, 9.75]), Seg::Cubic([40.0, 7.6789, 38.321, 6.0, 36.25, 6.0])] }, Fig { start: [28.5, 9.75], closed: true, segs: &[Seg::Cubic([28.5, 9.06, 29.06, 8.5, 29.75, 8.5]), Seg::Line([36.25, 8.5]), Seg::Cubic([36.94, 8.5, 37.5, 9.06, 37.5, 9.75]), Seg::Line([37.5, 38.25]), Seg::Cubic([37.5, 38.94, 36.94, 39.5, 36.25, 39.5]), Seg::Line([29.75, 39.5]), Seg::Cubic([29.06, 39.5, 28.5, 38.94, 28.5, 38.25])] }] }] },
+     // Globe
+     Icon { segoe: '\u{e774}', file: "ic_fluent_globe_16_regular.svg", size: 16.0, paths: &[IconPath { evenodd: false, figs: &[Fig { start: [8.0, 14.0], closed: false, segs: &[Seg::Cubic([11.314, 14.0, 14.0, 11.314, 14.0, 8.0]), Seg::Cubic([14.0, 4.6863, 11.314, 2.0, 8.0, 2.0]), Seg::Cubic([4.6863, 2.0, 2.0, 4.6863, 2.0, 8.0]), Seg::Cubic([2.0, 11.314, 4.6863, 14.0, 8.0, 14.0])] }, Fig { start: [8.0, 3.0], closed: false, segs: &[Seg::Cubic([8.37, 3.0, 8.88, 3.36, 9.31, 4.32]), Seg::Cubic([9.4033, 4.52, 9.49, 4.7467, 9.57, 5.0]), Seg::Line([6.43, 5.0]), Seg::Cubic([6.51, 4.7533, 6.5967, 4.5267, 6.69, 4.32]), Seg::Cubic([7.12, 3.36, 7.63, 3.0, 8.0, 3.0])] }, Fig { start: [5.78, 3.9], closed: false, segs: &[Seg::Cubic([5.6267, 4.2333, 5.4933, 4.6, 5.38, 5.0]), Seg::Line([4.0, 5.0]), Seg::Cubic([4.5275, 4.2966, 5.2312, 3.7447, 6.04, 3.4]), Seg::Cubic([5.9467, 3.56, 5.86, 3.7267, 5.78, 3.9])] }, Fig { start: [5.16, 6.0], closed: true, segs: &[Seg::Cubic([4.9362, 7.3239, 4.9362, 8.6761, 5.16, 10.0]), Seg::Line([3.42, 10.0]), Seg::Cubic([2.8634, 8.7247, 2.8634, 7.2753, 3.42, 6.0])] }, Fig { start: [5.38, 11.0], closed: true, segs: &[Seg::Cubic([5.5415, 11.556, 5.7628, 12.092, 6.04, 12.6]), Seg::Cubic([5.2312, 12.255, 4.5275, 11.703, 4.0, 11.0])] }, Fig { start: [6.43, 11.0], closed: false, segs: &[Seg::Line([9.57, 11.0]), Seg::Cubic([9.4972, 11.232, 9.4104, 11.459, 9.31, 11.68]), Seg::Cubic([8.88, 12.64, 8.37, 13.0, 8.0, 13.0]), Seg::Cubic([7.63, 13.0, 7.12, 12.64, 6.69, 11.68]), Seg::Cubic([6.5896, 11.459, 6.5028, 11.232, 6.43, 11.0])] }, Fig { start: [9.83, 10.0], closed: false, segs: &[Seg::Line([6.17, 10.0]), Seg::Cubic([5.9255, 8.6779, 5.9255, 7.3221, 6.17, 6.0]), Seg::Line([9.81, 6.0]), Seg::Cubic([10.054, 7.3221, 10.054, 8.6779, 9.81, 10.0])] }, Fig { start: [10.6, 11.0], closed: false, segs: &[Seg::Line([12.0, 11.0]), Seg::Cubic([11.473, 11.703, 10.769, 12.255, 9.96, 12.6]), Seg::Cubic([10.06, 12.44, 10.147, 12.273, 10.22, 12.1]), Seg::Cubic([10.373, 11.767, 10.507, 11.4, 10.62, 11.0])] }, Fig { start: [12.58, 10.0], closed: false, segs: &[Seg::Line([10.84, 10.0]), Seg::Cubic([11.064, 8.6761, 11.064, 7.3239, 10.84, 6.0]), Seg::Line([12.58, 6.0]), Seg::Cubic([13.137, 7.2753, 13.137, 8.7247, 12.58, 10.0])] }, Fig { start: [9.96, 3.4], closed: false, segs: &[Seg::Cubic([10.77, 3.75, 11.48, 4.3, 12.0, 5.0]), Seg::Line([10.62, 5.0]), Seg::Cubic([10.459, 4.4444, 10.237, 3.9079, 9.96, 3.4])] }] }] },
+     // Globe
+diff -ruN a/crates/fluent/src/scene.rs b/crates/fluent/src/scene.rs
+--- a/crates/fluent/src/scene.rs	2026-12-31 23:10:34.379672117 +0000
++++ b/crates/fluent/src/scene.rs	2026-12-31 23:10:34.431051955 +0000
+@@ -1186,7 +1186,7 @@
+         self.set_focus(Some(i), false, cx.now);
+         let ox = self.page_org.0;
+         let W::Text(t) = &mut self.items[i].w else { return Vec::new() };
+-        if let Some(x) = x { t.context_click(cx, x - ox); }
++        if let Some(x) = x { t.context_click(cx, x - ox, 0.0); }
+         let sel = t.sel_len() > 0;
+         let mut v = Vec::new();
+         if sel { v.push(Cmd::Cut); }

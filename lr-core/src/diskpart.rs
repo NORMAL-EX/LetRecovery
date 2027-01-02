@@ -1,3 +1,4 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! Compatibility guard for the removed DiskPart script feature.
 //!
 //! LetRecovery no longer starts `diskpart.exe`, `cmd.exe`, or batch files from this boundary.

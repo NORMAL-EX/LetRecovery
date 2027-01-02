@@ -1,3 +1,4 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! Windows 驱动管理模块
 //!
 //! 使用 Windows API 实现驱动的导出和导入功能：

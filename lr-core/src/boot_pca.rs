@@ -1,3 +1,4 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! Windows UEFI boot-manager signature selection and verification.
 //!
 //! Secure Boot firmware validates the EFI boot manager in the ESP. It does not
@@ -1556,6 +1557,18 @@ pub fn inspect_efi_embedded_signer(path: &Path) -> Result<(PcaGeneration, String
     Ok((generation_from_name(&issuer), issuer))
 }
 
+/// 文件里嵌入的签名的 (签名者, 颁发者)；不判断签名是否有效
+#[cfg(windows)]
+pub(crate) fn embedded_signer_names(path: &Path) -> Result<(String, String), String> {
+    windows_impl::embedded_signer_names(path)
+}
+
+/// 签名有效、证书链可信
+#[cfg(windows)]
+pub(crate) fn authenticode_is_trusted(path: &Path) -> bool {
+    windows_impl::inspect_authenticode(path).is_ok_and(|(trusted, _)| trusted)
+}
+
 #[cfg(not(windows))]
 pub fn inspect_efi_embedded_signer(_path: &Path) -> Result<(PcaGeneration, String), String> {
     Err("EFI embedded signer inspection is only supported on Windows".to_string())
@@ -1792,7 +1805,17 @@ mod windows_impl {
         signer_issuer(&wide)
     }
 
+    /// (签名者, 颁发者)，都取自文件里嵌入的签名；不判断签名是否有效
+    pub(super) fn embedded_signer_names(path: &Path) -> Result<(String, String), String> {
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        signer_names(&wide)
+    }
+
     fn signer_issuer(wide_path: &[u16]) -> Result<String, String> {
+        signer_names(wide_path).map(|(_, issuer)| issuer)
+    }
+
+    fn signer_names(wide_path: &[u16]) -> Result<(String, String), String> {
         let mut store = HCERTSTORE::default();
         let mut message: *mut c_void = null_mut();
         unsafe {
@@ -1851,11 +1874,12 @@ mod windows_impl {
             if cert.is_null() {
                 return Err("未找到 Authenticode 签名证书".to_string());
             }
-            let name = certificate_name(cert, true);
+            let names = certificate_name(cert, false)
+                .and_then(|subject| Ok((subject, certificate_name(cert, true)?)));
             unsafe {
                 let _ = CertFreeCertificateContext(Some(cert));
             }
-            name
+            names
         })();
 
         unsafe {

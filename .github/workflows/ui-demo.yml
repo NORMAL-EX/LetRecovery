@@ -1,0 +1,36 @@
+# LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
+name: UI Demo
+
+# 手动运行：构建界面演示版。界面和正式版一样，数据是假的，不碰磁盘、分区和注册表。
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust 1.88 toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.88.0
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build
+        shell: pwsh
+        run: ./tools/build-ui-demo.ps1
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: LetRecovery-UI-Demo
+          path: ui-demo/LetRecovery-UI-Demo.zip
+          if-no-files-found: error
+          retention-days: 14

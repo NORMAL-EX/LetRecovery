@@ -1,3 +1,4 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! wimlib DLL 兜底：内置 libwim-15.dll，运行时确保其在 exe 同目录可用。
 //!
 //! 背景：迁移到 wimlib 后，镜像操作依赖 `libwim-15.dll`。PE 环境默认**不含**该 DLL

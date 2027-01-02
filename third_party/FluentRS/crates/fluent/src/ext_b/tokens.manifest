@@ -1,0 +1,45 @@
+# ext_b 分支的资源 / 样式清单 —— 由 tools/extract_tokens.py 读取（格式见该脚本"分支清单"一节）。
+# 改完后重新生成：
+#   python3 tools/extract_tokens.py <muxc根目录> 1ca29b7d1c7ccc527ede3d458315ee70afb5f294 crates/fluent/src/gen/tokens.rs reports/tokens_provenance.md
+#
+# —— 第一批：Slider / ToolTip / RepeatButton / ProgressBar / RatingControl / NumberBox
+file  controls/dev/CommonStyles/Slider_themeresources.xaml
+file  controls/dev/CommonStyles/ToolTip_themeresources.xaml
+file  controls/dev/CommonStyles/RepeatButton_themeresources.xaml
+file  controls/dev/ProgressBar/ProgressBar_themeresources.xaml
+file  controls/dev/ProgressBar/ProgressBar.xaml
+file  controls/dev/RatingControl/RatingControl_themeresources.xaml
+file  controls/dev/RatingControl/RatingControl.xaml
+file  controls/dev/NumberBox/NumberBox_themeresources.xaml
+file  controls/dev/NumberBox/NumberBox.xaml
+# Slider_themeresources.xaml:175（模板内嵌的 Thumb 样式 SliderThumbStyle 在 :192）
+style B_SLIDER DefaultSliderStyle
+style B_SLIDER_THUMB SliderThumbStyle
+# ToolTip_themeresources.xaml:43
+style B_TOOLTIP DefaultToolTipStyle
+# RepeatButton_themeresources.xaml:78（NumberBox 旋钮按钮的模板来源）
+style B_REPEATBUTTON DefaultRepeatButtonStyle
+# ProgressBar.xaml:3 / RatingControl.xaml:3 / NumberBox.xaml:3（隐式样式）
+style B_PROGRESSBAR @controls:ProgressBar
+style B_RATING @controls:RatingControl
+style B_NUMBERBOX @controls:NumberBox
+# NumberBox.xaml:182 / :193 / :206
+style B_NUMBERBOX_SPIN NumberBoxSpinButtonStyle
+style B_NUMBERBOX_POPUP_SPIN NumberBoxPopupSpinButtonStyle
+style B_NUMBERBOX_TEXTBOX NumberBoxTextBoxStyle
+# —— 第二轮：RadioButton / RadioButtons（v16 起本对话兼任主线）
+file  controls/dev/CommonStyles/RadioButton_themeresources.xaml
+file  controls/dev/RadioButtons/RadioButtons_themeresources.xaml
+# RadioButton_themeresources.xaml:183
+style B_RADIOBUTTON DefaultRadioButtonStyle
+# —— 第三批：ComboBox（v16 wip5）
+file  controls/dev/ComboBox/ComboBox_themeresources.xaml
+# ComboBox_themeresources.xaml:359（模板含 Popup / PopupBorder / ItemsPresenter）、:602（下拉项）
+style B_COMBOBOX DefaultComboBoxStyle
+style B_COMBOBOXITEM DefaultComboBoxItemStyle
+# ComboBox_themeresources.xaml:770（可编辑模式里的 EditableText）
+style B_COMBOBOX_TEXTBOX ComboBoxTextBoxStyle
+# —— v18：表格（fluent::app 的 table）的行按 ListViewItem 的圆角外观（ListViewItemPresenter，ListViewBaseItemChrome.cpp 的 rounded chrome）
+file  controls/dev/CommonStyles/ListViewItem_themeresources.xaml
+# ListViewItem_themeresources.xaml:234（ListViewItemPresenter 的画刷、圆角、复选框等全部属性）
+style B_LISTVIEWITEM DefaultListViewItemStyle

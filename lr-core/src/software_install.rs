@@ -1,3 +1,4 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! Shared v4 software-install selection and silent-command parsing.
 //!
 //! The catalogue string is never passed to `cmd.exe` or another shell. It is
@@ -38,7 +39,30 @@ pub struct SelectedSoftwarePackage {
     pub filename: String,
     pub silent_command: String,
     pub requires_admin: bool,
+    /// 厂商不支持静默安装：打开它的窗口，替用户点完（`auto_install`）。这时 `silent_command` 只有安装包本身，
+    /// 旧版的辅助程序也能通过校验
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_install: Option<crate::auto_install::Hints>,
+    /// 安装包的 SHA-256（小写十六进制）；目录里没有时不核对
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
 }
+
+/// 核对下载好的安装包。安装包可能来自镜像站，对不上就不能装
+pub fn verify_installer(path: &std::path::Path, expected: Option<&str>) -> Result<()> {
+    let Some(expected) = expected else {
+        return Ok(());
+    };
+    let file = std::fs::File::open(path).context("open the downloaded installer")?;
+    let actual = crate::hash::sha256_reader(file, |_| {}).context("hash the installer")?;
+    if !actual.eq_ignore_ascii_case(expected) {
+        bail!("SHA-256 mismatch: expected {expected}, got {actual}");
+    }
+    Ok(())
+}
+
+/// 没有静默安装命令的软件，`silent_command` 写这个：直接运行安装包
+pub const PLAIN_COMMAND: &str = "\"{installer}\"";
 
 pub fn validate_selected_packages(packages: &[SelectedSoftwarePackage]) -> Result<()> {
     if packages.len() > MAX_SELECTED_SOFTWARE_PACKAGES {
@@ -61,6 +85,11 @@ pub fn validate_selected_packages(packages: &[SelectedSoftwarePackage]) -> Resul
         let target = validation_installer_path(&package.filename);
         parse_silent_install_template(&package.silent_command, &target)
             .with_context(|| format!("validate silent command for {}", package.name))?;
+        if let Some(sha256) = &package.sha256 {
+            if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+                bail!("software SHA-256 is malformed");
+            }
+        }
         if !ids.insert(package.id.to_ascii_lowercase()) {
             bail!("selected software id appears more than once");
         }
@@ -150,6 +179,8 @@ pub struct FirstLogonSoftwarePlanEntry {
     pub filename: String,
     pub program: String,
     pub arguments: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_install: Option<crate::auto_install::Hints>,
 }
 
 pub fn first_logon_plan_bytes(packages: &[SelectedSoftwarePackage]) -> Result<Vec<u8>> {
@@ -175,6 +206,7 @@ pub fn first_logon_plan_bytes(packages: &[SelectedSoftwarePackage]) -> Result<Ve
                 filename: package.filename.clone(),
                 program: program.to_owned(),
                 arguments: parsed.arguments,
+                auto_install: package.auto_install.clone(),
             })
         })
         .collect::<Result<Vec<_>>>()?;
@@ -329,6 +361,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_installer_that_is_not_the_original_is_refused() {
+        let path = std::env::temp_dir().join(format!("lr-verify-{}", std::process::id()));
+        std::fs::write(&path, b"abc").unwrap();
+        let sum = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        verify_installer(&path, None).unwrap();
+        verify_installer(&path, Some(sum)).unwrap();
+        verify_installer(&path, Some(&sum.to_uppercase())).unwrap();
+        std::fs::write(&path, b"abd").unwrap();
+        let error = verify_installer(&path, Some(sum)).unwrap_err().to_string();
+        assert!(error.contains("mismatch"), "{error}");
+        std::fs::remove_file(&path).unwrap();
+        assert!(verify_installer(&path, Some(sum)).is_err());
+    }
+
+    #[test]
+    fn the_checksum_travels_with_the_selection() {
+        let mut package = SelectedSoftwarePackage {
+            id: "a".into(),
+            name: "A".into(),
+            download_url: "https://example.com/a.exe".into(),
+            filename: "a.exe".into(),
+            silent_command: r#""{installer}" /S"#.into(),
+            requires_admin: true,
+            auto_install: None,
+            sha256: Some("0".repeat(64)),
+        };
+        let packages = [package.clone()];
+        let encoded = encode_selected_packages(&packages).unwrap();
+        assert_eq!(decode_selected_packages(&encoded).unwrap(), packages);
+        package.sha256 = Some("not a checksum".into());
+        assert!(encode_selected_packages(&[package]).is_err());
+    }
+
+    #[test]
     fn parses_downloaded_executable_with_quoted_arguments() {
         let path = Path::new(r"C:\LetRecovery Scripts\AnyDesk.exe");
         let parsed = parse_silent_install_template(
@@ -393,6 +459,8 @@ mod tests {
             filename: "VMware-tools.exe".to_owned(),
             silent_command: r#""{installer}" /S /v"/qn REBOOT=R""#.to_owned(),
             requires_admin: true,
+            auto_install: None,
+            sha256: None,
         };
         let encoded = encode_selected_packages(std::slice::from_ref(&package)).unwrap();
         let decoded = decode_selected_packages(&encoded).unwrap();
@@ -412,6 +480,8 @@ mod tests {
             filename: "Tool.exe".to_owned(),
             silent_command: r#""{installer}" /S"#.to_owned(),
             requires_admin: true,
+            auto_install: None,
+            sha256: None,
         };
         let mut duplicate = package.clone();
         duplicate.id = "TOOL".to_owned();
@@ -432,6 +502,8 @@ mod tests {
             filename: "tool.msi".to_owned(),
             silent_command: r#"msiexec.exe /i "{installer}" /qn"#.to_owned(),
             requires_admin: true,
+            auto_install: None,
+            sha256: None,
         };
         let bytes = first_logon_plan_bytes(&[package]).unwrap();
         let entries: Vec<FirstLogonSoftwarePlanEntry> = serde_json::from_slice(&bytes).unwrap();

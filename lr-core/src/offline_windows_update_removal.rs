@@ -1,3 +1,4 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! Offline removal of the active Windows Update surface for Windows 7 through Windows 11.
 //!
 //! This intentionally preserves CBS package metadata and every WinSxS component-store payload.

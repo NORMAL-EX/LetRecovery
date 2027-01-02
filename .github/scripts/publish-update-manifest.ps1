@@ -1,3 +1,4 @@
+# LetRecovery (c) 2026-present LetRecovery Team (Cloud-PE Dev.). License: Apache 2.0 with additional terms, see LICENSE.
 #Requires -Version 7.2
 <#
 .SYNOPSIS
@@ -84,13 +85,9 @@ $body = [ordered]@{
     lr_app_manifest = $text
 }
 $bodyBytes = [Text.UTF8Encoding]::new($false).GetBytes(($body | ConvertTo-Json -Compress))
-$headers = @{}
-if (-not [string]::IsNullOrWhiteSpace($env:DEPLOY_TOKEN)) {
-    $headers['X-Deploy-Token'] = $env:DEPLOY_TOKEN.Trim()
-}
 
 $response = Invoke-WebRequest -Method Post -Uri $env:LETRECOVERY_UPDATE_API -Body $bodyBytes `
-    -ContentType 'application/json; charset=utf-8' -Headers $headers -TimeoutSec 120 -SkipHttpErrorCheck
+    -ContentType 'application/json; charset=utf-8' -TimeoutSec 120 -SkipHttpErrorCheck
 $content = [string]$response.Content
 try {
     $result = $content | ConvertFrom-Json

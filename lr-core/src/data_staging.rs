@@ -1,3 +1,4 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! Pure policy for choosing the temporary data volume used by a ViaPE install.
 //!
 //! This module never probes disks and never executes DiskPart.  Callers provide a fresh inventory

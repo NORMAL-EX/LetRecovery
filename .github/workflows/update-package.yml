@@ -1,12 +1,12 @@
+# LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 name: Update package.7z
 
 on:
   workflow_dispatch:
     inputs:
       url:
-        description: "Download URL for package.7z"
+        description: "package.7z 的直链（pan.sysre.cn，Cloudreve 里获取）"
         required: true
-        default: "https://yp.sysre.cn/api/dl/xMl1O1yopDRYq1Ed"
       target_repo:
         description: "Repo holding the release"
         required: true
@@ -24,10 +24,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Download package.7z
+        env:
+          # 直链里可能有签名和特殊字符，经环境变量传，不拼进脚本
+          PACKAGE_URL: ${{ inputs.url }}
         run: |
           set -euo pipefail
-          echo "Downloading from: ${{ inputs.url }}"
-          curl -fL --retry 5 --retry-delay 3 --connect-timeout 30 -o package.7z "${{ inputs.url }}"
+          case "$PACKAGE_URL" in
+            https://*) ;;
+            *) echo "::error::The URL must start with https://"; exit 1 ;;
+          esac
+          echo "Downloading from: $PACKAGE_URL"
+          curl -fL --retry 5 --retry-delay 3 --connect-timeout 30 -o package.7z "$PACKAGE_URL"
           SIZE=$(stat -c%s package.7z)
           echo "Downloaded size: $SIZE bytes"
           if [ "$SIZE" -lt 1000000 ]; then

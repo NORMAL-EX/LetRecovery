@@ -1,3 +1,4 @@
+// LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! WIM 引擎选择与统一封装（libwim / wimgapi 运行时切换 + 失败回退）。
 //!
 //! - [`WimEngine`]：引擎枚举（默认 libwim）。
@@ -299,6 +300,7 @@ impl WimEngineManager {
         compression: u32,
         progress_tx: Option<Sender<WimProgress>>,
     ) -> Result<(), String> {
+        crate::backup_skips::clear();
         let existed_before = std::path::Path::new(image_file).exists();
 
         if self.active == WimEngine::Wimgapi {
