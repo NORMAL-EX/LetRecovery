@@ -4,6 +4,7 @@
 //!
 //! 正文的内容全部在 [`crate::insight`] 里决定；这里只负责读取本机概况、显示和执行附带的操作。
 use super::*;
+use crate::controls_ext::text_link;
 use crate::insight::{self, Act, Insight, Level, PcFacts, Situation, SyncStage};
 use crate::meadow::Season;
 use crate::meadow_view::{Meadow, MeadowField};
@@ -252,7 +253,7 @@ fn greeting(ui: &mut Ui, s: &mut S, milestone: Option<festival::Milestone>) -> O
             ui.keyed(i, |ui| {
                 ui.wrap(|ui| {
                     ui.hint(&line.text);
-                    if !line.link.is_empty() && ui.link(&line.link).clicked() {
+                    if !line.link.is_empty() && text_link(ui, &line.link) {
                         act = line.act;
                     }
                 });
@@ -261,7 +262,7 @@ fn greeting(ui: &mut Ui, s: &mut S, milestone: Option<festival::Milestone>) -> O
         if let Some((text, link)) = &update {
             ui.wrap(|ui| {
                 ui.hint(text);
-                open_update = ui.link(link).clicked();
+                open_update = text_link(ui, link);
             });
         }
         // 本机情况读完之前先占住位置，免得下面的内容往下跳

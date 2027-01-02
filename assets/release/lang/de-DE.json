@@ -3992,7 +3992,7 @@
         "有 {} 个文件打不开，备份里没有它们，第一个是 {}。20 秒后重启。": "{} Dateien konnten nicht geöffnet werden und fehlen in der Sicherung. Die erste ist {}. Neustart in 20 Sekunden.",
         "界面出错了": "Problem mit der Oberfläche",
         "原因已写进日志。正在进行的任务不受影响。": "Die Ursache wurde protokolliert. Laufende Aufgaben sind nicht betroffen.",
-        "LetRecovery 正在执行任务": "LetRecovery führt gerade eine Aufgabe aus",
+        "LetRecovery 正在执行任务": "LetRecovery ist beschäftigt",
         "需要关闭 LetRecovery": "LetRecovery muss geschlossen werden",
         "LetRecovery 正在运行，当前没有正在进行的任务。关闭后即可继续。": "LetRecovery ist geöffnet, es läuft aber keine Aufgabe. Schließen Sie es, um fortzufahren.",
         "正在进行安装、备份、下载等任务，现在关闭可能会损坏数据。任务完成后即可继续。": "Eine Installation, eine Sicherung, ein Download oder eine andere Aufgabe läuft. Jetzt zu schließen, könnte Daten beschädigen. Sobald sie abgeschlossen ist, können Sie fortfahren.",

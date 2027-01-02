@@ -32,6 +32,8 @@ pub mod custom_unattend;
 pub mod data_staging;
 pub mod defender_removal;
 pub mod desktop_stage;
+#[cfg(windows)]
+pub mod dialog_owner;
 pub mod diskpart;
 pub mod dism_driver_inventory;
 pub mod download_integrity;

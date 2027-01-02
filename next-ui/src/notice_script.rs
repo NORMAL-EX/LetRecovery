@@ -12,7 +12,7 @@ use fluent::prelude::*;
 use fluent::vis::V;
 use letscript::{check, Call, Host, Machine, Segment, Value};
 
-use crate::controls_ext::choices;
+use crate::controls_ext::{choices, text_link};
 use crate::model::Backend;
 use crate::t;
 
@@ -358,7 +358,7 @@ fn control(ui: &mut Ui, room: &mut Room, call: &mut Call) -> Result<Value, Strin
             return Ok(Value::Bool(button.enabled(on).clicked()));
         }
         "link" => {
-            let clicked = ui.link(&call.text(0, "text")).clicked();
+            let clicked = text_link(ui, &call.text(0, "text"));
             if clicked && call.arg(1, "url").is_some() {
                 let url = call.text(1, "url");
                 check::address(&url)?;

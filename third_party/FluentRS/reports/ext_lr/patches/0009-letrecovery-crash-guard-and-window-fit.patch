@@ -1,5 +1,5 @@
 diff -ruN a/crates/fluent/src/app/core.rs b/crates/fluent/src/app/core.rs
---- a/crates/fluent/src/app/core.rs	2027-01-02 08:00:02.247452888 +0000
+--- a/crates/fluent/src/app/core.rs	2027-01-02 09:21:02.237914621 +0000
 +++ b/crates/fluent/src/app/core.rs	2027-01-02 03:10:56.000000000 +0000
 @@ -22,15 +22,26 @@
  
@@ -222,7 +222,7 @@ diff -ruN a/crates/fluent/src/app/guard.rs b/crates/fluent/src/app/guard.rs
 +    }
 +}
 diff -ruN a/crates/fluent/src/app/headless.rs b/crates/fluent/src/app/headless.rs
---- a/crates/fluent/src/app/headless.rs	2027-01-02 08:00:02.247752764 +0000
+--- a/crates/fluent/src/app/headless.rs	2027-01-02 09:21:02.238211615 +0000
 +++ b/crates/fluent/src/app/headless.rs	2027-01-01 13:42:36.000000000 +0000
 @@ -35,7 +35,7 @@
      pub fn new(cfg: AppCfg, build: Box<dyn FnMut(&mut Ui, usize)>, w: f32, h: f32, scale: f32, theme: Theme, fonts: Fonts) -> Headless {
@@ -249,7 +249,7 @@ diff -ruN a/crates/fluent/src/app/headless.rs b/crates/fluent/src/app/headless.r
      /// 推进时间直到没有动画（最多 secs 秒），每 1/60 秒一帧
      pub fn settle(&mut self, secs: f64) {
 diff -ruN a/crates/fluent/src/app/mod.rs b/crates/fluent/src/app/mod.rs
---- a/crates/fluent/src/app/mod.rs	2027-01-02 08:00:02.247849141 +0000
+--- a/crates/fluent/src/app/mod.rs	2027-01-02 09:21:02.238340402 +0000
 +++ b/crates/fluent/src/app/mod.rs	2027-01-02 03:27:18.000000000 +0000
 @@ -41,6 +41,7 @@
  pub mod flyout;
@@ -336,8 +336,8 @@ diff -ruN a/crates/fluent/src/app/mod.rs b/crates/fluent/src/app/mod.rs
  
  pub mod prelude {
 diff -ruN a/crates/fluent/src/app/root.rs b/crates/fluent/src/app/root.rs
---- a/crates/fluent/src/app/root.rs	2027-01-02 08:00:02.248018810 +0000
-+++ b/crates/fluent/src/app/root.rs	2027-01-02 05:40:22.000000000 +0000
+--- a/crates/fluent/src/app/root.rs	2027-01-02 09:21:02.238525952 +0000
++++ b/crates/fluent/src/app/root.rs	2027-01-02 08:20:49.289061382 +0000
 @@ -91,6 +91,8 @@
      page_band: (f32, f32),
      page_valid: bool,
@@ -360,7 +360,7 @@ diff -ruN a/crates/fluent/src/app/root.rs b/crates/fluent/src/app/root.rs
      pub(crate) fits: bool,
      pub(crate) fit_h: f32,
 +    /// 小窗口（run_fit）第一次排版好以后，焦点放在第一个能操作的控件上：密码窗口打开就能输入，提示窗口按回车就关
-+    first_focus: bool,
++    pub(crate) first_focus: bool,
      last_dark: bool,
      /// 上一帧结束时还有动画在进行（保证动画结束后再画一帧终态）
      anim_tail: bool,
@@ -499,7 +499,7 @@ diff -ruN a/crates/fluent/src/app/root.rs b/crates/fluent/src/app/root.rs
          self.step_scroll(cx);
          // 浮层需要知道窗口范围（页面坐标）
 diff -ruN a/crates/fluent/src/app/steps.rs b/crates/fluent/src/app/steps.rs
---- a/crates/fluent/src/app/steps.rs	2027-01-02 08:00:02.248262312 +0000
+--- a/crates/fluent/src/app/steps.rs	2027-01-02 09:21:02.238782316 +0000
 +++ b/crates/fluent/src/app/steps.rs	2027-01-02 05:54:30.000000000 +0000
 @@ -13,6 +13,8 @@
  
@@ -572,7 +572,7 @@ diff -ruN a/crates/fluent/src/app/steps.rs b/crates/fluent/src/app/steps.rs
 +    }
 +}
 diff -ruN a/crates/fluent/src/app/table.rs b/crates/fluent/src/app/table.rs
---- a/crates/fluent/src/app/table.rs	2027-01-02 08:00:02.327469041 +0000
+--- a/crates/fluent/src/app/table.rs	2027-01-02 09:21:02.382546530 +0000
 +++ b/crates/fluent/src/app/table.rs	2027-01-01 13:50:54.000000000 +0000
 @@ -1139,6 +1139,65 @@
          (o.0 + b.x + 60.0, o.1 + b.y + 4.0 + (row as f32 + 0.5) * rh)
@@ -641,7 +641,7 @@ diff -ruN a/crates/fluent/src/app/table.rs b/crates/fluent/src/app/table.rs
      fn a_right_click_selects_the_row_and_offers_what_fits_it() {
          let (mut h, log) = harness(true);
 diff -ruN a/crates/fluent/src/app/title_bar.rs b/crates/fluent/src/app/title_bar.rs
---- a/crates/fluent/src/app/title_bar.rs	2027-01-02 08:00:02.248566110 +0000
+--- a/crates/fluent/src/app/title_bar.rs	2027-01-02 09:21:02.239169737 +0000
 +++ b/crates/fluent/src/app/title_bar.rs	2027-01-02 03:27:18.000000000 +0000
 @@ -198,7 +198,7 @@
          use crate::app::{AppCfg, PageDef, ThemeMode, TitleBarCfg};
@@ -653,7 +653,7 @@ diff -ruN a/crates/fluent/src/app/title_bar.rs b/crates/fluent/src/app/title_bar
              h.root.transparent = true;
              h.root.invalidate_all();
 diff -ruN a/crates/fluent/src/app/ui.rs b/crates/fluent/src/app/ui.rs
---- a/crates/fluent/src/app/ui.rs	2027-01-02 08:00:02.248716745 +0000
+--- a/crates/fluent/src/app/ui.rs	2027-01-02 09:21:02.239297553 +0000
 +++ b/crates/fluent/src/app/ui.rs	2027-01-02 03:10:56.000000000 +0000
 @@ -110,6 +110,8 @@
      /// 固定宽度（DIP）
@@ -714,7 +714,7 @@ diff -ruN a/crates/fluent/src/app/ui.rs b/crates/fluent/src/app/ui.rs
              let body = Id(mix(id.0, 0xD1A1_0B0D_C0DE));
              let mut mk = || -> Box<dyn Control> { Box::new(Panel::new(Deco::None)) };
 diff -ruN a/crates/fluent/src/app/widgets.rs b/crates/fluent/src/app/widgets.rs
---- a/crates/fluent/src/app/widgets.rs	2027-01-02 08:00:02.248887970 +0000
+--- a/crates/fluent/src/app/widgets.rs	2027-01-02 09:21:02.239463377 +0000
 +++ b/crates/fluent/src/app/widgets.rs	2027-01-02 03:13:32.000000000 +0000
 @@ -5,6 +5,7 @@
  use crate::ext::Control;
@@ -877,8 +877,8 @@ diff -ruN a/crates/fluent/src/app/widgets.rs b/crates/fluent/src/app/widgets.rs
      #[test]
      fn a_slow_frame_does_not_leave_the_old_colour() {
 diff -ruN a/crates/fluent/src/app/win.rs b/crates/fluent/src/app/win.rs
---- a/crates/fluent/src/app/win.rs	2027-01-02 08:00:02.249069742 +0000
-+++ b/crates/fluent/src/app/win.rs	2027-01-02 05:45:20.000000000 +0000
+--- a/crates/fluent/src/app/win.rs	2027-01-02 09:21:02.239670353 +0000
++++ b/crates/fluent/src/app/win.rs	2027-01-02 08:20:32.593223592 +0000
 @@ -18,7 +18,7 @@
  use crate::text::Fonts;
  use crate::ui::{Ctx, Host, Input};
@@ -970,7 +970,7 @@ diff -ruN a/crates/fluent/src/app/win.rs b/crates/fluent/src/app/win.rs
  }
  
  /// 后台线程唤醒界面线程（Proxy::refresh 调用）
-@@ -375,6 +405,28 @@
+@@ -375,6 +405,26 @@
      match l { LayerId::Under => 1, LayerId::Page => 2, LayerId::Over => 3, LayerId::Pane => 4, LayerId::Pop(i) => 0x1_0000_0000 | i as u64, LayerId::Shadow(i) => 0x2_0000_0000 | i as u64, LayerId::Title => 5 }
  }
  
@@ -988,9 +988,7 @@ diff -ruN a/crates/fluent/src/app/win.rs b/crates/fluent/src/app/win.rs
 +    let (wide, tall) = a.outer_px(width, want);
 +    let mut now = RECT { left: 0, top: 0, right: 0, bottom: 0 };
 +    let known = a.u.GetWindowRect.map(|f| unsafe { f(hwnd, &mut now) } != 0).unwrap_or(false);
-+    let (mut x, mut y) = ((now.left + now.right - wide) / 2, (now.top + now.bottom - tall) / 2);
-+    // min / max 而不是 clamp：工作区异常（宽高为负）时 clamp 会 panic
-+    if let Some(wa) = a.work_area() { x = x.min(wa.right - wide).max(wa.left); y = y.min(wa.bottom - tall).max(wa.top); }
++    let (x, y) = match a.work_area() { Some(wa) => centred_in(wa, now, wide, tall), None => ((now.left + now.right - wide) / 2, (now.top + now.bottom - tall) / 2) };
 +    // SWP_NOZORDER | SWP_NOACTIVATE；读不到现在的位置时加 SWP_NOMOVE
 +    unsafe { set(hwnd, 0, x, y, wide, tall, if known { 0x0014 } else { 0x0016 }); }
 +    if let Some(a) = w() { a.dirty = true; }
@@ -999,7 +997,7 @@ diff -ruN a/crates/fluent/src/app/win.rs b/crates/fluent/src/app/win.rs
  /// 出一帧：t 为这帧的动画时间（下一次垂直同步时刻）。返回 (CPU 耗时秒, 是否呈现)
  fn frame(a: &mut W, t: f64, force: bool) -> (f64, bool) {
      let (cpu, presented, _) = frame3(a, t, force);
-@@ -382,8 +434,17 @@
+@@ -382,8 +432,17 @@
  }
  /// 同 frame，另返回 (构建耗时, 合成+呈现耗时)
  fn frame3(a: &mut W, t: f64, force: bool) -> (f64, bool, (f64, f64)) {
@@ -1017,7 +1015,7 @@ diff -ruN a/crates/fluent/src/app/win.rs b/crates/fluent/src/app/win.rs
      // 主题在这次构建里变了（设置页切换浅色 / 深色）：同一帧里同步 DWM（标题栏、云母），不让窗口出现“半深半浅”
      if a.dwm_theme != Some(a.root.theme()) { apply_dwm(a); a.dirty = true; }
      let res = a.ctx_parts();
-@@ -402,19 +463,19 @@
+@@ -402,19 +461,19 @@
          let zoomed = a.u.IsZoomed.map(|f| unsafe { f(a.hwnd) } != 0).unwrap_or(false) || a.u.IsIconic.map(|f| unsafe { f(a.hwnd) } != 0).unwrap_or(false);
          let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
          if !zoomed && a.u.GetWindowRect.map(|f| unsafe { f(a.hwnd, &mut r) } != 0).unwrap_or(false) {
@@ -1046,7 +1044,7 @@ diff -ruN a/crates/fluent/src/app/win.rs b/crates/fluent/src/app/win.rs
          }
      }
      sync_ime(a);
-@@ -679,6 +740,78 @@
+@@ -679,6 +738,78 @@
  unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
      let def = || match DEFPROC { Some(f) => f(hwnd, msg, wp, lp), None => 0 };
      let Some(a) = w_of(hwnd) else { return def() };
@@ -1125,7 +1123,7 @@ diff -ruN a/crates/fluent/src/app/win.rs b/crates/fluent/src/app/win.rs
      if a.kid.is_some() {
          // 子窗口：借进它的 Root 再处理；Root 已不在表里（正在关闭）时只做最基本的处理
          return match with_kid(a, |a| handle(a, hwnd, msg, wp, lp)) {
-@@ -724,18 +857,19 @@
+@@ -724,18 +855,19 @@
              a.dpi = (wp & 0xFFFF) as u32;
              a.scale = a.dpi as f32 / 96.0;
              let r = &*(lp as *const RECT);
@@ -1153,7 +1151,40 @@ diff -ruN a/crates/fluent/src/app/win.rs b/crates/fluent/src/app/win.rs
              }
              0
          }
-@@ -1126,8 +1260,8 @@
+@@ -1038,6 +1170,11 @@
+     unsafe { (u.GetMonitorInfoW)((u.MonitorFromWindow)(hwnd, 2), &mut mi) };
+     mi.rcWork
+ }
++/// 大小换成 ww × wh，中心不动，不跑出工作区
++fn centred_in(wa: RECT, now: RECT, ww: i32, wh: i32) -> (i32, i32) {
++    // min / max 而不是 clamp：工作区异常（宽高为负）时 clamp 会 panic
++    (((now.left + now.right - ww) / 2).min(wa.right - ww).max(wa.left), ((now.top + now.bottom - wh) / 2).min(wa.bottom - wh).max(wa.top))
++}
+ /// 工作区右下角、离边 margin 像素
+ fn corner_of(wa: RECT, ww: i32, wh: i32, margin: f32) -> (i32, i32) {
+     let m = margin.round() as i32;
+@@ -1060,12 +1197,16 @@
+                 let t = wide(&crate::i18n::tr(&cfg.title));
+                 if let Some(f) = kw.u.SetWindowTextW { unsafe { f(kw.hwnd, t.as_ptr()); } }
+             }
+-            // 无边框窗口的配置尺寸变了：跟着改；放在右下角的，右下角不动
+-            if kw.size_set != cfg.size && kw.frameless {
++            // 无边框的、高度跟着内容走的，配置尺寸变了要跟着改；放在右下角的右下角不动，其余的中心不动。
++            // 有标题栏、跟着内容走的以前漏了：高度算出来了，窗口还是刚打开时那么高，下面空一大块（LetRecovery 补丁 0009）
++            if kw.size_set != cfg.size && (kw.frameless || cfg.fit.is_some()) {
+                 kw.size_set = cfg.size;
+                 let (hwnd, scale, setpos) = (kw.hwnd, kw.scale, kw.u.SetWindowPos);
+-                let (ww, wh) = ((cfg.size.0 * scale).round() as i32, (cfg.size.1 * scale).round() as i32);
+-                let at = cfg.corner.map(|margin| { let wa = work_area(&kw.u, hwnd); corner_of(wa, ww, wh, margin * scale) });
++                let (ww, wh) = if kw.frameless { ((cfg.size.0 * scale).round() as i32, (cfg.size.1 * scale).round() as i32) } else { kw.outer_px(cfg.size.0, cfg.size.1) };
++                let mut now = RECT { left: 0, top: 0, right: 0, bottom: 0 };
++                let known = !kw.frameless && kw.u.GetWindowRect.map(|f| unsafe { f(hwnd, &mut now) } != 0).unwrap_or(false);
++                let at = cfg.corner.map(|margin| { let wa = work_area(&kw.u, hwnd); corner_of(wa, ww, wh, margin * scale) })
++                    .or_else(|| known.then(|| centred_in(work_area(&kw.u, hwnd), now, ww, wh)));
+                 let (x, y) = at.unwrap_or((0, 0));
+                 // SWP_NOZORDER | SWP_NOACTIVATE（没有指定位置时加 SWP_NOMOVE）。会同步发来 WM_SIZE，不跨着它持有引用
+                 unsafe { setpos(hwnd, 0, x, y, ww, wh, 0x0004 | 0x0010 | if at.is_none() { 0x0002 } else { 0 }); }
+@@ -1126,8 +1267,8 @@
      let kw = W { u, g, dwm: Dwm::load(), imm: Imm32::load(), adv: Advapi32::load(), hwnd, dpi, scale, px: (0, 0), build: main.build, fonts: main.fonts.clone(), root: placeholder,
          qpf: main.qpf, t0: main.t0, gpu, gpu_note: String::new(), paint_rc: None, presented_px: (0, 0), back: None, bgra: Vec::new(),
          dwm_on: false, mica: false, want_mica: cfg.mica && !cfg.frameless, dwm_theme: None, active: false, recheck: Vec::new(), retry: (f64::INFINITY, 0.25), tracking: false, hi: 0, blink_ms: blink, composing: false, sys_caret: false, dirty: true, last_t: main.last_t, in_modal: false,
@@ -1164,7 +1195,7 @@ diff -ruN a/crates/fluent/src/app/win.rs b/crates/fluent/src/app/win.rs
          bar_cfg: None, bar_title: String::new(), bar: None, sysmenu: 0, nc_tracking: false };
      Some(Box::new(kw))
  }
-@@ -1197,6 +1331,8 @@
+@@ -1197,6 +1338,8 @@
      let palette = adv.as_ref().and_then(read_system_palette).unwrap_or(PALETTE_WIN11);
      let want_mica = cfg.mica && !args.iter().any(|a| a == "--no-mica");
      let (w0, h0) = cfg.size;
@@ -1173,7 +1204,7 @@ diff -ruN a/crates/fluent/src/app/win.rs b/crates/fluent/src/app/win.rs
      let (bar_cfg, bar_title) = (cfg.title_bar, crate::i18n::tr(&cfg.title));
      let title = wide(&bar_title);
      let root = Root::new(cfg, build, sys_theme, palette, false);
-@@ -1206,7 +1342,8 @@
+@@ -1206,7 +1349,8 @@
      let icon = u.LoadImageW.map(|f| unsafe { f(inst, 1usize as *const u16, 1, 0, 0, 0x40) }).unwrap_or(0);
      let wc = WNDCLASSEXW { cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32, style: 0x0008, lpfnWndProc: wndproc, cbClsExtra: 0, cbWndExtra: 0, hInstance: inst, hIcon: icon, hCursor: cursor, hbrBackground: 0, lpszMenuName: std::ptr::null(), lpszClassName: cls.as_ptr(), hIconSm: icon };
      if unsafe { (u.RegisterClassExW)(&wc) } == 0 { return 12; }
@@ -1183,7 +1214,7 @@ diff -ruN a/crates/fluent/src/app/win.rs b/crates/fluent/src/app/win.rs
      let cw = 0x8000_0000u32 as i32;
      let hwnd = unsafe { (u.CreateWindowExW)(0, cls.as_ptr(), title.as_ptr(), style, cw, cw, 960, 720, 0, 0, inst, std::ptr::null_mut()) };
      if hwnd == 0 { return 13; }
-@@ -1216,27 +1353,20 @@
+@@ -1216,27 +1360,20 @@
      let mut qpf = 0i64;
      let mut t0 = 0i64;
      unsafe { QueryPerformanceFrequency(&mut qpf); QueryPerformanceCounter(&mut t0); }
@@ -1217,7 +1248,7 @@ diff -ruN a/crates/fluent/src/app/win.rs b/crates/fluent/src/app/win.rs
          (a.u.SetWindowPos)(hwnd, 0, x, y, ww, wh, 0x0004 | 0x0010);
      }
      if args.iter().any(|x| x == "--renderer=cpu") { a.gpu_note = "--renderer=cpu".into(); }
-@@ -1273,6 +1403,7 @@
+@@ -1273,6 +1410,7 @@
              }
          }
      };
@@ -1225,7 +1256,7 @@ diff -ruN a/crates/fluent/src/app/win.rs b/crates/fluent/src/app/win.rs
      if w().map(|a| a.root.visible).unwrap_or(true) { show_main(true); }
      sync_kids();
      let mut msg: MSG = unsafe { std::mem::zeroed() };
-@@ -1327,6 +1458,13 @@
+@@ -1327,6 +1465,13 @@
          // 3. 出帧：动画时间取下一次垂直同步时刻
          let Some(a) = w() else { return 0 };
          if a.flag.swap(false, Ordering::AcqRel) { a.root.refresh(); }
@@ -1239,7 +1270,7 @@ diff -ruN a/crates/fluent/src/app/win.rs b/crates/fluent/src/app/win.rs
          let visible = a.shown && a.px.0 > 0 && a.px.1 > 0;
          let builds0 = a.root.stats.builds;
          let now = a.now();
-@@ -1349,6 +1487,7 @@
+@@ -1349,6 +1494,7 @@
          a.last_t = t;
          a.dirty = false;
          let (cpu, presented, (t_build, t_present)) = frame3(a, t, false);
@@ -1248,8 +1279,8 @@ diff -ruN a/crates/fluent/src/app/win.rs b/crates/fluent/src/app/win.rs
          // 没显示出来的帧：0.25 秒后重试，一直被挡住就逐渐放慢到 2 秒一次
          a.retry = match a.gpu.as_ref() { Some(g) if g.need_present => (a.now() + a.retry.1, (a.retry.1 * 2.0).min(2.0)), _ => (f64::INFINITY, 0.25) };
 diff -ruN a/crates/fluent/src/app/window.rs b/crates/fluent/src/app/window.rs
---- a/crates/fluent/src/app/window.rs	2027-01-02 08:00:02.249299610 +0000
-+++ b/crates/fluent/src/app/window.rs	2027-01-02 03:27:18.000000000 +0000
+--- a/crates/fluent/src/app/window.rs	2027-01-02 09:21:02.239960565 +0000
++++ b/crates/fluent/src/app/window.rs	2027-01-02 08:20:49.287467841 +0000
 @@ -17,6 +17,8 @@
  pub struct WindowCfg {
      pub title: String,
@@ -1271,7 +1302,7 @@ diff -ruN a/crates/fluent/src/app/window.rs b/crates/fluent/src/app/window.rs
      pub fn resizable(mut self, on: bool) -> Self { self.resizable = on; self }
      pub fn frameless(mut self, on: bool) -> Self { self.frameless = on; self }
      pub fn owned(mut self, on: bool) -> Self { self.owned = on; self }
-@@ -81,7 +84,7 @@
+@@ -81,9 +84,11 @@
  impl Root {
      /// 子窗口的 Root：没有导航，单页，内容由主窗口构建时提供
      pub(crate) fn new_kid(cfg: &WindowCfg, theme_mode: ThemeMode, system_theme: Theme, palette: Palette) -> Root {
@@ -1279,9 +1310,13 @@ diff -ruN a/crates/fluent/src/app/window.rs b/crates/fluent/src/app/window.rs
 +        let app = AppCfg { title: cfg.title.clone(), size: cfg.size, min: None, fit: None, theme: theme_mode, mica: cfg.mica && !cfg.frameless, title_bar: None, pages: vec![PageDef { title: cfg.title.clone(), icon: None }], footer: Vec::new(), nav: false };
          let mut r = Root::new(app, Box::new(|_, _| {}), system_theme, palette, false);
          r.is_kid = true;
++        // 大小跟着内容走的小窗口（提示、密码）：打开就能输入、按回车。无边框的浮窗不抢焦点
++        r.first_focus = cfg.fit.is_some() && !cfg.frameless;
          r
+     }
+     /// 跟随主窗口的主题与强调色
 diff -ruN a/crates/fluent/src/controls.rs b/crates/fluent/src/controls.rs
---- a/crates/fluent/src/controls.rs	2027-01-02 08:00:02.249440493 +0000
+--- a/crates/fluent/src/controls.rs	2027-01-02 09:21:02.240087746 +0000
 +++ b/crates/fluent/src/controls.rs	2027-01-02 03:04:14.000000000 +0000
 @@ -192,7 +192,8 @@
          let bx = Self::box_size(cx);
@@ -1294,9 +1329,18 @@ diff -ruN a/crates/fluent/src/controls.rs b/crates/fluent/src/controls.rs
          self.sh = Some((sh, fs));
          (lr(w, s), lr(h, s))
 diff -ruN a/crates/fluent/src/dialog.rs b/crates/fluent/src/dialog.rs
---- a/crates/fluent/src/dialog.rs	2027-01-02 08:00:02.327752901 +0000
-+++ b/crates/fluent/src/dialog.rs	2027-01-02 05:56:00.000000000 +0000
-@@ -138,11 +138,13 @@
+--- a/crates/fluent/src/dialog.rs	2027-01-02 09:21:02.382800861 +0000
++++ b/crates/fluent/src/dialog.rs	2027-01-02 08:08:22.636463583 +0000
+@@ -50,6 +50,8 @@
+ /// 1=Primary 2=Secondary 3=Close；0=无（Esc）
+ /// ContentDialog 的 ThemeShadow 高度（ContentDialog_Partial.cpp:1176 baseElevation）
+ pub const SHADOW_Z: f32 = 128.0;
++/// 内容很长时，对话框离窗口上下边至少这么远（LetRecovery 补丁 0009）
++const EDGE: f32 = 24.0;
+ /// 内容高度变化后移到新居中位置的时长
+ const DLG_MOVE: f64 = 0.25;
+ pub struct Dialog {
+@@ -138,11 +140,13 @@
          let tfw = weight_of(cx.res.v_str(ev(cx, attr(CD, "Title", "FontWeight"))));
          let cfs = cx.res.v_num(ev(cx, attr(CD, "Content", "FontSize"))).unwrap_or(0.0);
          let natural = cx.fonts.shape(&self.title, tfs, tfw).width.max(cx.fonts.shape(&self.content, cfs, 400).width).max(self.body.map(|b| b.0).unwrap_or(0.0));
@@ -1312,7 +1356,21 @@ diff -ruN a/crates/fluent/src/dialog.rs b/crates/fluent/src/dialog.rs
          let natural = natural.max(cmd_w);
          let chrome_w = bt[0] + bt[2] + pad[0] + pad[2];
          let w = lr_ceil((lr_ceil(natural, s) + chrome_w).clamp(minw, maxw), s);
-@@ -375,3 +377,25 @@
+@@ -158,10 +162,11 @@
+         let mut bh: f32 = 0.0;
+         for (b, _) in self.buttons.iter_mut() { bh = bh.max(b.measure(cx).1); }
+         let cmd = if self.buttons.is_empty() { 0.0 } else { pad[1] + bh + pad[3] };
+-        // 高度不超过 MaxHeight，也不超过窗口（BackgroundElement 在铺满窗口的 LayoutRoot 里居中，可用高度就是窗口高度）；
++        // 高度不超过 MaxHeight，也不超过窗口（BackgroundElement 在铺满窗口的 LayoutRoot 里居中，可用高度就是窗口高度）。
++        // WinUI 里长内容会顶满整个窗口，连自绘的标题栏一起盖住；这里上下留边，很矮的窗口除外（LetRecovery 补丁 0009）；
+         // 可用高度不够时 DialogSpace 的 * 行收缩，按钮行照常显示
+         // 向上取整：四舍五入可能比内容矮一点点，内容区就会多出一根几乎滚不动的滚动条（LetRecovery 补丁 0008）
+-        let h = lr_ceil((bt[1] + top + cmd + bt[3]).clamp(minh, maxh), s).min(win.1.max(1.0));
++        let h = lr_ceil((bt[1] + top + cmd + bt[3]).clamp(minh, maxh), s).min((win.1 - 2.0 * EDGE).max(win.1.min(320.0)).max(1.0));
+         self.top_h = h - bt[1] - bt[3] - cmd; // DialogSpace 第 0 行为 *，多余高度归内容区
+         self.row = Rect::new(bt[0], bt[1], w - bt[0] - bt[2], self.top_h.max(0.0));
+         // 自定义内容放不下：内容区可见高度 = 第 0 行里标题以下剩的高度，其余靠滚动（标题固定）。模板的 ContentScrollViewer 本身不滚动
+@@ -375,3 +380,42 @@
          v.anim(self.animating(now), now).t(self.t_show).t(self.t_hide.unwrap_or(-1.0));
      }
  }
@@ -1337,9 +1395,26 @@ diff -ruN a/crates/fluent/src/dialog.rs b/crates/fluent/src/dialog.rs
 +        assert_eq!(buttons.len(), 2);
 +        assert!(buttons.iter().all(|(_, r, ..)| r.w + 0.5 >= need), "{need}");
 +    }
++
++    /// 内容比窗口还长：上下留边，按钮照常看得到；很矮的窗口能用多少用多少
++    #[test]
++    fn a_long_dialog_keeps_clear_of_the_edges() {
++        let text = "很长的一段文字。\n".repeat(200);
++        for (height, least) in [(600.0, super::EDGE), (300.0, 0.0)] {
++            let text = text.clone();
++            let app = App::new("t").page("t", '\0', move |ui: &mut Ui, open: &mut bool| { let _ = ui.dialog(open, "标题", &text, "好", "", ""); });
++            let (cfg, build) = app.into_parts(true);
++            let mut h = Headless::new(cfg, build, 900.0, height, 1.0, Theme::Light, crate::text::Fonts::load(None));
++            h.settle(1.0);
++            let buttons = h.root.dialog_buttons();
++            assert!(!buttons.is_empty());
++            let bottom = buttons.iter().map(|(_, r, ..)| r.y + r.h).fold(0.0, f32::max);
++            assert!(bottom <= height - least - 20.0, "{height}: {bottom}");
++        }
++    }
 +}
 diff -ruN a/crates/fluent/src/gen/icons.rs b/crates/fluent/src/gen/icons.rs
---- a/crates/fluent/src/gen/icons.rs	2027-01-02 08:00:02.250462372 +0000
+--- a/crates/fluent/src/gen/icons.rs	2027-01-02 09:21:02.241171875 +0000
 +++ b/crates/fluent/src/gen/icons.rs	2027-01-02 02:53:16.000000000 +0000
 @@ -1,352 +1,13 @@
 -// 自动生成（tools/build_icons.py）—— 请勿手改。
@@ -1702,7 +1777,7 @@ diff -ruN a/crates/fluent/src/gen/icons.rs b/crates/fluent/src/gen/icons.rs
  /// SymbolIcon：Symbol 枚举值 → 实际取用的字形码位（CSymbolIcon::ConvertSymbolValueToGlyph，dxaml/xcp/core/core/elements/icon.cpp:461 起，197 项；表外的值原样使用）。
  pub fn symbol_glyph(sym: char) -> char {
 diff -ruN a/crates/fluent/src/gen/icons_ext.rs b/crates/fluent/src/gen/icons_ext.rs
---- a/crates/fluent/src/gen/icons_ext.rs	2027-01-02 08:00:02.252578205 +0000
+--- a/crates/fluent/src/gen/icons_ext.rs	2027-01-02 09:21:02.243619708 +0000
 +++ b/crates/fluent/src/gen/icons_ext.rs	2027-01-02 05:17:20.000000000 +0000
 @@ -1,381 +1,127 @@
 -// 自动生成（next-ui/tools/gen_icons.py）—— 请勿手改。LetRecovery 补丁 0005。
@@ -2209,7 +2284,7 @@ diff -ruN a/crates/fluent/src/gen/icons_ext.rs b/crates/fluent/src/gen/icons_ext
 +    Icon { segoe: '\u{f78d}', file: "F78D.svg", size: 2048.0, paths: &[IconPath { evenodd: false, figs: &[Fig { start: [0.0, 1109.0], closed: true, segs: &[Seg::Cubic([0.0, 1101.7, 1.0, 1094.3, 3.0, 1087.0]), Seg::Cubic([23.0, 1011.7, 51.5, 940.8, 88.5, 874.5]), Seg::Cubic([125.5, 808.2, 169.2, 747.3, 219.5, 692.0]), Seg::Cubic([269.8, 636.7, 325.5, 587.3, 386.5, 544.0]), Seg::Cubic([447.5, 500.7, 512.5, 463.8, 581.5, 433.5]), Seg::Cubic([650.5, 403.2, 722.3, 380.2, 797.0, 364.5]), Seg::Cubic([871.7, 348.8, 947.3, 341.0, 1024.0, 341.0]), Seg::Cubic([1100.0, 341.0, 1175.2, 348.8, 1249.5, 364.5]), Seg::Cubic([1323.8, 380.2, 1395.5, 403.0, 1464.5, 433.0]), Seg::Cubic([1533.5, 463.0, 1598.8, 499.8, 1660.5, 543.5]), Seg::Cubic([1722.2, 587.2, 1778.2, 636.5, 1828.5, 691.5]), Seg::Cubic([1878.8, 746.5, 1922.5, 807.0, 1959.5, 873.0]), Seg::Cubic([1996.5, 939.0, 2025.0, 1009.7, 2045.0, 1085.0]), Seg::Cubic([2047.0, 1092.3, 2048.0, 1100.0, 2048.0, 1108.0]), Seg::Cubic([2048.0, 1132.0, 2039.8, 1152.2, 2023.5, 1168.5]), Seg::Cubic([2007.2, 1184.8, 1987.0, 1193.0, 1963.0, 1193.0]), Seg::Cubic([1943.0, 1193.0, 1925.8, 1187.3, 1911.5, 1176.0]), Seg::Cubic([1897.2, 1164.7, 1886.7, 1149.7, 1880.0, 1131.0]), Seg::Cubic([1874.0, 1112.3, 1868.2, 1095.0, 1862.5, 1079.0]), Seg::Cubic([1856.8, 1063.0, 1851.0, 1047.2, 1845.0, 1031.5]), Seg::Cubic([1839.0, 1015.8, 1832.3, 1000.3, 1825.0, 985.0]), Seg::Cubic([1817.7, 969.7, 1808.7, 953.3, 1798.0, 936.0]), Seg::Cubic([1758.7, 870.0, 1711.2, 810.8, 1655.5, 758.5]), Seg::Cubic([1599.8, 706.2, 1538.7, 661.8, 1472.0, 625.5]), Seg::Cubic([1405.3, 589.2, 1334.8, 561.2, 1260.5, 541.5]), Seg::Cubic([1186.2, 521.8, 1111.0, 512.0, 1035.0, 512.0]), Seg::Line([1013.0, 512.0]), Seg::Cubic([937.0, 512.0, 861.8, 521.8, 787.5, 541.5]), Seg::Cubic([713.2, 561.2, 642.7, 589.3, 576.0, 626.0]), Seg::Cubic([509.3, 662.7, 448.0, 707.2, 392.0, 759.5]), Seg::Cubic([336.0, 811.8, 288.7, 871.0, 250.0, 937.0]), Seg::Cubic([239.3, 954.3, 230.3, 970.8, 223.0, 986.5]), Seg::Cubic([215.7, 1002.2, 209.0, 1017.7, 203.0, 1033.0]), Seg::Cubic([197.0, 1048.3, 191.2, 1064.0, 185.5, 1080.0]), Seg::Cubic([179.8, 1096.0, 174.0, 1113.3, 168.0, 1132.0]), Seg::Cubic([161.3, 1150.7, 151.0, 1165.8, 137.0, 1177.5]), Seg::Cubic([123.0, 1189.2, 105.7, 1195.0, 85.0, 1195.0]), Seg::Cubic([73.7, 1195.0, 62.8, 1192.7, 52.5, 1188.0]), Seg::Cubic([42.2, 1183.3, 33.2, 1177.2, 25.5, 1169.5]), Seg::Cubic([17.8, 1161.8, 11.7, 1152.8, 7.0, 1142.5]), Seg::Cubic([2.3, 1132.2, 0.0, 1121.0, 0.0, 1109.0])] }, Fig { start: [512.0, 1195.0], closed: true, segs: &[Seg::Line([512.0, 1185.0]), Seg::Cubic([512.0, 1115.7, 525.8, 1050.5, 553.5, 989.5]), Seg::Cubic([581.2, 928.5, 618.5, 875.3, 665.5, 830.0]), Seg::Cubic([712.5, 784.7, 766.8, 748.8, 828.5, 722.5]), Seg::Cubic([890.2, 696.2, 955.3, 683.0, 1024.0, 683.0]), Seg::Cubic([1094.7, 683.0, 1161.2, 696.3, 1223.5, 723.0]), Seg::Cubic([1285.8, 749.7, 1340.2, 786.2, 1386.5, 832.5]), Seg::Cubic([1432.8, 878.8, 1469.3, 933.2, 1496.0, 995.5]), Seg::Cubic([1522.7, 1057.8, 1536.0, 1124.3, 1536.0, 1195.0]), Seg::Cubic([1536.0, 1265.7, 1522.7, 1332.2, 1496.0, 1394.5]), Seg::Cubic([1469.3, 1456.8, 1432.8, 1511.2, 1386.5, 1557.5]), Seg::Cubic([1340.2, 1603.8, 1285.8, 1640.3, 1223.5, 1667.0]), Seg::Cubic([1161.2, 1693.7, 1094.7, 1707.0, 1024.0, 1707.0]), Seg::Cubic([953.3, 1707.0, 886.8, 1693.7, 824.5, 1667.0]), Seg::Cubic([762.2, 1640.3, 707.8, 1603.8, 661.5, 1557.5]), Seg::Cubic([615.2, 1511.2, 578.7, 1456.8, 552.0, 1394.5]), Seg::Cubic([525.3, 1332.2, 512.0, 1265.7, 512.0, 1195.0])] }, Fig { start: [1365.0, 1195.0], closed: true, segs: &[Seg::Line([1365.0, 1188.0]), Seg::Cubic([1365.0, 1142.0, 1355.8, 1098.7, 1337.5, 1058.0]), Seg::Cubic([1319.2, 1017.3, 1294.3, 981.8, 1263.0, 951.5]), Seg::Cubic([1231.7, 921.2, 1195.3, 897.2, 1154.0, 879.5]), Seg::Cubic([1112.7, 861.8, 1069.3, 853.0, 1024.0, 853.0]), Seg::Cubic([976.7, 853.0, 932.3, 862.0, 891.0, 880.0]), Seg::Cubic([849.7, 898.0, 813.7, 922.5, 783.0, 953.5]), Seg::Cubic([752.3, 984.5, 728.0, 1020.8, 710.0, 1062.5]), Seg::Cubic([692.0, 1104.2, 683.0, 1148.3, 683.0, 1195.0]), Seg::Cubic([683.0, 1242.3, 692.0, 1286.7, 710.0, 1328.0]), Seg::Cubic([728.0, 1369.3, 752.3, 1405.3, 783.0, 1436.0]), Seg::Cubic([813.7, 1466.7, 849.7, 1491.0, 891.0, 1509.0]), Seg::Cubic([932.3, 1527.0, 976.7, 1536.0, 1024.0, 1536.0]), Seg::Cubic([1070.7, 1536.0, 1114.8, 1527.0, 1156.5, 1509.0]), Seg::Cubic([1198.2, 1491.0, 1234.3, 1466.7, 1265.0, 1436.0]), Seg::Cubic([1295.7, 1405.3, 1320.0, 1369.3, 1338.0, 1328.0]), Seg::Cubic([1356.0, 1286.7, 1365.0, 1242.3, 1365.0, 1195.0])] }] }] },
  ];
 diff -ruN a/crates/fluent/src/nav.rs b/crates/fluent/src/nav.rs
---- a/crates/fluent/src/nav.rs	2027-01-02 08:00:02.252965160 +0000
+--- a/crates/fluent/src/nav.rs	2027-01-02 09:21:02.244140948 +0000
 +++ b/crates/fluent/src/nav.rs	2027-01-02 03:32:14.000000000 +0000
 @@ -265,12 +265,6 @@
          lr_thick(res_thick(cx, if self.minimal() { "NavigationViewMinimalContentGridBorderThickness" } else { "NavigationViewContentGridBorderThickness" }), cx.scale)
@@ -2247,7 +2322,7 @@ diff -ruN a/crates/fluent/src/nav.rs b/crates/fluent/src/nav.rs
      fn item_font(&self, cx: &Ctx) -> (f32, u16) {
          (cx.res.v_num(ev(cx, NVI, setter(NVI, "FontSize"))).unwrap_or(0.0), weight_of(cx.res.v_str(ev(cx, NVI, setter(NVI, "FontWeight")))))
 diff -ruN a/crates/fluent/src/text.rs b/crates/fluent/src/text.rs
---- a/crates/fluent/src/text.rs	2027-01-02 08:00:02.253165249 +0000
+--- a/crates/fluent/src/text.rs	2027-01-02 09:21:02.244425140 +0000
 +++ b/crates/fluent/src/text.rs	2027-01-02 05:18:30.000000000 +0000
 @@ -1,6 +1,6 @@
  //! 文本与图标：字体只按文件路径读取（不读注册表、不用 Shell/用户目录）；rustybuzz 塑形；tiny-skia 光栅（基线对齐物理像素）。
@@ -2295,7 +2370,7 @@ diff -ruN a/crates/fluent/src/text.rs b/crates/fluent/src/text.rs
                  };
                  let te = trim(st, e);
 diff -ruN a/assets/icons/LICENSE-FluentSystemIcons.txt b/assets/icons/LICENSE-FluentSystemIcons.txt
---- a/assets/icons/LICENSE-FluentSystemIcons.txt	2027-01-02 08:00:02.247193695 +0000
+--- a/assets/icons/LICENSE-FluentSystemIcons.txt	2027-01-02 09:21:02.237718294 +0000
 +++ b/assets/icons/LICENSE-FluentSystemIcons.txt	1970-01-01 00:00:00.000000000 +0000
 @@ -1,21 +0,0 @@
 -MIT License
@@ -2345,7 +2420,7 @@ diff -ruN a/assets/icons/LICENSE-LRICONS.txt b/assets/icons/LICENSE-LRICONS.txt
 +- A metadata element with id="license"
 +
 +No permission, registration, attribution, or additional agreement is required.
---- a/README.md	2027-01-02 08:00:02.247000975 +0000
+--- a/README.md	2027-01-02 09:21:02.237521152 +0000
 +++ b/README.md	2027-01-02 05:18:30.000000000 +0000
 @@ -14,12 +14,11 @@
  三级，按顺序取第一个可用：
@@ -2373,7 +2448,7 @@ diff -ruN a/assets/icons/LICENSE-LRICONS.txt b/assets/icons/LICENSE-LRICONS.txt
  - Selawik（SIL OFL 1.1）：无 Segoe UI 时的字体回退。
  
  ## 许可证
---- a/THIRD_PARTY_NOTICES.md	2027-01-02 08:00:02.247092755 +0000
+--- a/THIRD_PARTY_NOTICES.md	2027-01-02 09:21:02.237616378 +0000
 +++ b/THIRD_PARTY_NOTICES.md	2027-01-02 05:17:58.000000000 +0000
 @@ -9,7 +9,7 @@
  | microsoft-ui-xaml @ 1ca29b7d | 样式、动画数值与 AnimatedVisual 几何（tools/ 生成到 crates/fluent/src/gen/） | MIT | upstream/licenses/LICENSE-microsoft-ui-xaml.txt |

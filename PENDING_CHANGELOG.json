@@ -704,6 +704,22 @@
     {
       "zh-CN": "使用英语、日语、法语、德语时，下拉框、表格标题和步骤名称中的文字不再被截断。",
       "en-US": "Text in drop-down lists, table headings and progress steps is no longer cut off in English, Japanese, French and German."
+    },
+    {
+      "zh-CN": "下载公告和增量升级时，如果主要的下载地址无法访问，会自动改用备用地址。",
+      "en-US": "If the main download address cannot be reached, announcements and incremental updates now switch to a backup address automatically."
+    },
+    {
+      "zh-CN": "用户协议等内容较长的对话框不再占满整个窗口，打开时仍可以拖动窗口。",
+      "en-US": "Long dialogs such as the user agreement no longer fill the whole window, so the window can still be moved while they are open."
+    },
+    {
+      "zh-CN": "使用英语、日语、德语时，系统备份页面的输入框对齐，安装选项之间的间距更清晰。",
+      "en-US": "In English, Japanese and German, the fields on the System Backup page now line up and the installation options are spaced more clearly."
+    },
+    {
+      "zh-CN": "选择文件或文件夹时，选择窗口始终显示在软件前面，不再被主窗口盖住。",
+      "en-US": "The file and folder pickers now always stay in front of the app and can no longer end up hidden behind it."
     }
   ]
 }

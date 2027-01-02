@@ -419,9 +419,7 @@ fn fit_window() {
     let (wide, tall) = a.outer_px(width, want);
     let mut now = RECT { left: 0, top: 0, right: 0, bottom: 0 };
     let known = a.u.GetWindowRect.map(|f| unsafe { f(hwnd, &mut now) } != 0).unwrap_or(false);
-    let (mut x, mut y) = ((now.left + now.right - wide) / 2, (now.top + now.bottom - tall) / 2);
-    // min / max 而不是 clamp：工作区异常（宽高为负）时 clamp 会 panic
-    if let Some(wa) = a.work_area() { x = x.min(wa.right - wide).max(wa.left); y = y.min(wa.bottom - tall).max(wa.top); }
+    let (x, y) = match a.work_area() { Some(wa) => centred_in(wa, now, wide, tall), None => ((now.left + now.right - wide) / 2, (now.top + now.bottom - tall) / 2) };
     // SWP_NOZORDER | SWP_NOACTIVATE；读不到现在的位置时加 SWP_NOMOVE
     unsafe { set(hwnd, 0, x, y, wide, tall, if known { 0x0014 } else { 0x0016 }); }
     if let Some(a) = w() { a.dirty = true; }
@@ -1172,6 +1170,11 @@ fn work_area(u: &User32, hwnd: HWND) -> RECT {
     unsafe { (u.GetMonitorInfoW)((u.MonitorFromWindow)(hwnd, 2), &mut mi) };
     mi.rcWork
 }
+/// 大小换成 ww × wh，中心不动，不跑出工作区
+fn centred_in(wa: RECT, now: RECT, ww: i32, wh: i32) -> (i32, i32) {
+    // min / max 而不是 clamp：工作区异常（宽高为负）时 clamp 会 panic
+    (((now.left + now.right - ww) / 2).min(wa.right - ww).max(wa.left), ((now.top + now.bottom - wh) / 2).min(wa.bottom - wh).max(wa.top))
+}
 /// 工作区右下角、离边 margin 像素
 fn corner_of(wa: RECT, ww: i32, wh: i32, margin: f32) -> (i32, i32) {
     let m = margin.round() as i32;
@@ -1194,12 +1197,16 @@ fn sync_kids() {
                 let t = wide(&crate::i18n::tr(&cfg.title));
                 if let Some(f) = kw.u.SetWindowTextW { unsafe { f(kw.hwnd, t.as_ptr()); } }
             }
-            // 无边框窗口的配置尺寸变了：跟着改；放在右下角的，右下角不动
-            if kw.size_set != cfg.size && kw.frameless {
+            // 无边框的、高度跟着内容走的，配置尺寸变了要跟着改；放在右下角的右下角不动，其余的中心不动。
+            // 有标题栏、跟着内容走的以前漏了：高度算出来了，窗口还是刚打开时那么高，下面空一大块（LetRecovery 补丁 0009）
+            if kw.size_set != cfg.size && (kw.frameless || cfg.fit.is_some()) {
                 kw.size_set = cfg.size;
                 let (hwnd, scale, setpos) = (kw.hwnd, kw.scale, kw.u.SetWindowPos);
-                let (ww, wh) = ((cfg.size.0 * scale).round() as i32, (cfg.size.1 * scale).round() as i32);
-                let at = cfg.corner.map(|margin| { let wa = work_area(&kw.u, hwnd); corner_of(wa, ww, wh, margin * scale) });
+                let (ww, wh) = if kw.frameless { ((cfg.size.0 * scale).round() as i32, (cfg.size.1 * scale).round() as i32) } else { kw.outer_px(cfg.size.0, cfg.size.1) };
+                let mut now = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+                let known = !kw.frameless && kw.u.GetWindowRect.map(|f| unsafe { f(hwnd, &mut now) } != 0).unwrap_or(false);
+                let at = cfg.corner.map(|margin| { let wa = work_area(&kw.u, hwnd); corner_of(wa, ww, wh, margin * scale) })
+                    .or_else(|| known.then(|| centred_in(work_area(&kw.u, hwnd), now, ww, wh)));
                 let (x, y) = at.unwrap_or((0, 0));
                 // SWP_NOZORDER | SWP_NOACTIVATE（没有指定位置时加 SWP_NOMOVE）。会同步发来 WM_SIZE，不跨着它持有引用
                 unsafe { setpos(hwnd, 0, x, y, ww, wh, 0x0004 | 0x0010 | if at.is_none() { 0x0002 } else { 0 }); }

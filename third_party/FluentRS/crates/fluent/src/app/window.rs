@@ -87,6 +87,8 @@ impl Root {
         let app = AppCfg { title: cfg.title.clone(), size: cfg.size, min: None, fit: None, theme: theme_mode, mica: cfg.mica && !cfg.frameless, title_bar: None, pages: vec![PageDef { title: cfg.title.clone(), icon: None }], footer: Vec::new(), nav: false };
         let mut r = Root::new(app, Box::new(|_, _| {}), system_theme, palette, false);
         r.is_kid = true;
+        // 大小跟着内容走的小窗口（提示、密码）：打开就能输入、按回车。无边框的浮窗不抢焦点
+        r.first_focus = cfg.fit.is_some() && !cfg.frameless;
         r
     }
     /// 跟随主窗口的主题与强调色

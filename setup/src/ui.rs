@@ -300,6 +300,9 @@ impl Session {
         });
         std::thread::spawn(move || {
             let mut dialog = rfd::FileDialog::new();
+            if let Some(owner) = lr_core::dialog_owner::current() {
+                dialog = dialog.set_parent(&owner);
+            }
             if let Some(initial) = initial {
                 dialog = dialog.set_directory(initial);
             }

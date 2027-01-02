@@ -1,7 +1,7 @@
 // LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! 系统备份页：选择源分区、格式与保存位置后开始备份。备份当前系统时先准备重启环境，重启后自动完成。
 use super::{lock, S};
-use crate::controls_ext::FitRows;
+use crate::controls_ext::{label_col, FitRows};
 use crate::jobs::{self, JobAction, JobHandle};
 use crate::model::*;
 use crate::t;
@@ -268,11 +268,18 @@ pub(super) fn page(ui: &mut Ui, s: &mut S) {
     let formats: Vec<&str> = formats.iter().map(|f| f.as_str()).collect();
     let format_before = s.backup.format;
     let mut browse = false;
+    let names = [
+        t!("备份格式"),
+        t!("保存位置"),
+        t!("备份名称"),
+        t!("备份描述"),
+    ];
+    let name_col = label_col(ui, &names.each_ref().map(|name| name.as_str()));
     ui.card(|ui| {
         ui.grid(
-            &[Col::Auto, Col::Star(1.0), Col::Auto, Col::Star(1.0)],
+            &[name_col, Col::Star(1.0), Col::Auto, Col::Star(1.0)],
             |ui| {
-                ui.label(&t!("备份格式"));
+                ui.label(&names[0]);
                 ui.select(&mut s.backup.format, &formats).fill();
                 if s.backup.format == 2 {
                     ui.label(&t!("分卷大小（MB）"));
@@ -283,8 +290,8 @@ pub(super) fn page(ui: &mut Ui, s: &mut S) {
                 }
             },
         );
-        ui.grid(&[Col::Auto, Col::Star(1.0), Col::Auto], |ui| {
-            ui.label(&t!("保存位置"));
+        ui.grid(&[name_col, Col::Star(1.0), Col::Auto], |ui| {
+            ui.label(&names[1]);
             ui.input(&mut s.backup.path)
                 .placeholder(&t!("选择或输入备份文件的保存路径"))
                 .fill();
@@ -293,10 +300,10 @@ pub(super) fn page(ui: &mut Ui, s: &mut S) {
                 .enabled(!s.backup.picking)
                 .clicked();
         });
-        ui.grid(&[Col::Auto, Col::Star(1.0)], |ui| {
-            ui.label(&t!("备份名称"));
+        ui.grid(&[name_col, Col::Star(1.0)], |ui| {
+            ui.label(&names[2]);
             ui.input(&mut s.backup.name).fill();
-            ui.label(&t!("备份描述"));
+            ui.label(&names[3]);
             ui.input(&mut s.backup.description).fill();
         });
         match s.backup.format {

@@ -356,7 +356,7 @@ pub(crate) fn run_tool(request: &ToolRequest) -> Box<dyn Job> {
                         "以太网 (Intel(R) Ethernet Connection I219-V)".into(),
                         "192.168.1.23".into(),
                         "00-1A-2B-3C-4D-5E".into(),
-                        "Up".into(),
+                        crate::tr!("已连接"),
                     ]],
                 },
             ),

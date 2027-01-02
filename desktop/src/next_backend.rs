@@ -419,6 +419,15 @@ impl DownloadTask for WorkerTask {
     }
 }
 
+/// 选文件、选文件夹的系统对话框，归属于用户正在用的窗口
+fn file_dialog() -> rfd::FileDialog {
+    let dialog = rfd::FileDialog::new();
+    match lr_core::dialog_owner::current() {
+        Some(owner) => dialog.set_parent(&owner),
+        None => dialog,
+    }
+}
+
 fn shell_open(file: &str, parameters: Option<&str>) -> bool {
     use windows::core::{w, PCWSTR};
     use windows::Win32::Foundation::HWND;
@@ -620,7 +629,7 @@ impl Backend for NextBackend {
     }
 
     fn pick_folder(&self, initial: &Path) -> Option<PathBuf> {
-        let mut dialog = rfd::FileDialog::new();
+        let mut dialog = file_dialog();
         if initial.is_dir() {
             dialog = dialog.set_directory(initial);
         }
@@ -1813,7 +1822,7 @@ impl Backend for NextBackend {
     }
 
     fn pick_file(&self, title: &str, filters: &[(String, Vec<String>)]) -> Option<PathBuf> {
-        let mut dialog = rfd::FileDialog::new().set_title(title);
+        let mut dialog = file_dialog().set_title(title);
         for (name, extensions) in filters {
             if extensions.iter().any(|e| e == "*") {
                 continue;
@@ -1885,7 +1894,7 @@ impl Backend for NextBackend {
         extension: &str,
         description: &str,
     ) -> Option<PathBuf> {
-        let mut dialog = rfd::FileDialog::new().add_filter(description, &[extension]);
+        let mut dialog = file_dialog().add_filter(description, &[extension]);
         if let Some(name) = suggested.file_name().and_then(|n| n.to_str()) {
             dialog = dialog.set_file_name(name);
         }

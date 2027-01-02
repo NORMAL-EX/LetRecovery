@@ -50,6 +50,8 @@ fn wrap(cx: &Ctx, text: &str, fs: f32, fw: u16, max_w: f32, max_lines: usize) ->
 /// 1=Primary 2=Secondary 3=Close；0=无（Esc）
 /// ContentDialog 的 ThemeShadow 高度（ContentDialog_Partial.cpp:1176 baseElevation）
 pub const SHADOW_Z: f32 = 128.0;
+/// 内容很长时，对话框离窗口上下边至少这么远（LetRecovery 补丁 0009）
+const EDGE: f32 = 24.0;
 /// 内容高度变化后移到新居中位置的时长
 const DLG_MOVE: f64 = 0.25;
 pub struct Dialog {
@@ -160,10 +162,11 @@ impl Dialog {
         let mut bh: f32 = 0.0;
         for (b, _) in self.buttons.iter_mut() { bh = bh.max(b.measure(cx).1); }
         let cmd = if self.buttons.is_empty() { 0.0 } else { pad[1] + bh + pad[3] };
-        // 高度不超过 MaxHeight，也不超过窗口（BackgroundElement 在铺满窗口的 LayoutRoot 里居中，可用高度就是窗口高度）；
+        // 高度不超过 MaxHeight，也不超过窗口（BackgroundElement 在铺满窗口的 LayoutRoot 里居中，可用高度就是窗口高度）。
+        // WinUI 里长内容会顶满整个窗口，连自绘的标题栏一起盖住；这里上下留边，很矮的窗口除外（LetRecovery 补丁 0009）；
         // 可用高度不够时 DialogSpace 的 * 行收缩，按钮行照常显示
         // 向上取整：四舍五入可能比内容矮一点点，内容区就会多出一根几乎滚不动的滚动条（LetRecovery 补丁 0008）
-        let h = lr_ceil((bt[1] + top + cmd + bt[3]).clamp(minh, maxh), s).min(win.1.max(1.0));
+        let h = lr_ceil((bt[1] + top + cmd + bt[3]).clamp(minh, maxh), s).min((win.1 - 2.0 * EDGE).max(win.1.min(320.0)).max(1.0));
         self.top_h = h - bt[1] - bt[3] - cmd; // DialogSpace 第 0 行为 *，多余高度归内容区
         self.row = Rect::new(bt[0], bt[1], w - bt[0] - bt[2], self.top_h.max(0.0));
         // 自定义内容放不下：内容区可见高度 = 第 0 行里标题以下剩的高度，其余靠滚动（标题固定）。模板的 ContentScrollViewer 本身不滚动
@@ -397,5 +400,22 @@ mod tests {
         let buttons = h.root.dialog_buttons();
         assert_eq!(buttons.len(), 2);
         assert!(buttons.iter().all(|(_, r, ..)| r.w + 0.5 >= need), "{need}");
+    }
+
+    /// 内容比窗口还长：上下留边，按钮照常看得到；很矮的窗口能用多少用多少
+    #[test]
+    fn a_long_dialog_keeps_clear_of_the_edges() {
+        let text = "很长的一段文字。\n".repeat(200);
+        for (height, least) in [(600.0, super::EDGE), (300.0, 0.0)] {
+            let text = text.clone();
+            let app = App::new("t").page("t", '\0', move |ui: &mut Ui, open: &mut bool| { let _ = ui.dialog(open, "标题", &text, "好", "", ""); });
+            let (cfg, build) = app.into_parts(true);
+            let mut h = Headless::new(cfg, build, 900.0, height, 1.0, Theme::Light, crate::text::Fonts::load(None));
+            h.settle(1.0);
+            let buttons = h.root.dialog_buttons();
+            assert!(!buttons.is_empty());
+            let bottom = buttons.iter().map(|(_, r, ..)| r.y + r.h).fold(0.0, f32::max);
+            assert!(bottom <= height - least - 20.0, "{height}: {bottom}");
+        }
     }
 }

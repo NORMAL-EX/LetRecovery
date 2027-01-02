@@ -2,7 +2,7 @@
 //! 系统安装页：选择镜像与映像、安装模式、目标分区和选项后开始安装。
 //! 校验、确认文字和执行都由后端完成（与经典界面相同的规则）；这里只负责收集选择和显示进度。
 use super::{lock, S};
-use crate::controls_ext::FitRows;
+use crate::controls_ext::{fit_select, text_link, FitRows};
 use crate::jobs::{self, JobAction, JobHandle};
 use crate::modal::{self, ModalAction, ModalButton, ModalPart, ModalSpec, ModalState};
 use crate::model::*;
@@ -546,9 +546,12 @@ fn settings_card(ui: &mut Ui, s: &mut S) {
     let pcas: Vec<&str> = pcas.iter().map(|b| b.as_str()).collect();
     let dual = dual_boot_size(s);
     let mut advanced = false;
+    // 左边几个下拉框的文字很长时（日语、法语）多分一点给左边，窗口小的时候才放得下；平时两边一样宽
+    let longest = fit_select(ui, &[&modes[..], &drivers, &pcas].concat(), 0.0);
+    let left = (longest / 200.0).clamp(1.0, 1.4);
     ui.card(|ui| {
         ui.grid(
-            &[Col::Auto, Col::Star(1.0), Col::Auto, Col::Star(1.0)],
+            &[Col::Auto, Col::Star(left), Col::Auto, Col::Star(1.0)],
             |ui| {
                 ui.label(&t!("安装模式"));
                 ui.select(&mut s.install.mode, &modes).fill();
@@ -577,12 +580,15 @@ fn settings_card(ui: &mut Ui, s: &mut S) {
             ui.caption(&dual_boot_note(size));
         }
         ui.wrap(|ui| {
-            ui.checkbox(&mut o.format, &t!("格式化分区"));
-            ui.checkbox(&mut o.add_boot, &t!("添加引导"));
-            ui.checkbox(&mut o.unattended, &t!("无人值守"));
+            // 勾选框至少 120 宽，中文够分开；英语、德语的文字更长，不另外留空就和下一个方框挤在一起
+            let apart = [0.0, 0.0, 8.0, 0.0];
+            ui.checkbox(&mut o.format, &t!("格式化分区")).margin(apart);
+            ui.checkbox(&mut o.add_boot, &t!("添加引导")).margin(apart);
+            ui.checkbox(&mut o.unattended, &t!("无人值守"))
+                .margin(apart);
             ui.checkbox(&mut o.auto_reboot, &t!("完成后自动重启"));
         });
-        advanced = ui.link(&t!("高级选项")).clicked();
+        advanced = text_link(ui, &t!("高级选项"));
     });
     if advanced {
         s.install.advanced_open = true;

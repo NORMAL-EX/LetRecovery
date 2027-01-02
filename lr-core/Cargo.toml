@@ -27,6 +27,8 @@ regex = "1"
 base64 = "0.22"
 
 [target.'cfg(windows)'.dependencies]
+# 选择文件的对话框归属于哪个窗口（dialog_owner），版本和 rfd 用的一致
+raw-window-handle = "0.6"
 windows = { version = "0.58", features = [
     # 应用管理器（移除预装应用，online_tasks）
     "ApplicationModel",

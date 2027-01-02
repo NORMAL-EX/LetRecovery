@@ -804,6 +804,19 @@ pub fn fit_select(ui: &Ui, labels: &[&str], min: f32) -> f32 {
     (widest + 54.0).max(min).ceil()
 }
 
+/// 表单分成几段网格时，每一段的名称列都用它：宽度是这些名称里最长的，各段的输入框左边才对得齐
+pub fn label_col(ui: &Ui, labels: &[&str]) -> Col {
+    let width = |label: &&str| ui.cx.fonts.shape(label, 14.0, 400).width;
+    Col::Px(labels.iter().map(width).fold(0.0, f32::max).ceil())
+}
+
+/// 正文里的链接，返回有没有点。链接的文字左边有 4 的留白（鼠标移上去时的底色要用），放在一行的开头时会比上下的
+/// 文字缩进一点，这里抵消掉
+#[track_caller]
+pub fn text_link(ui: &mut Ui, text: &str) -> bool {
+    ui.link(text).margin([-4.0, 0.0, 0.0, 0.0]).clicked()
+}
+
 // ───────────────────────────── 分类按钮 ─────────────────────────────
 
 /// 一排按钮里选一个，放不下就换行：选中的是强调色，其余是普通按钮。用来切换同一页里的分类

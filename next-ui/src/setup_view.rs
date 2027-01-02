@@ -264,14 +264,15 @@ impl SetupView {
                     };
                     ui.colored(&format!("• {}", self.problem), red);
                 } else if self.relation != Relation::New {
-                    if self.relation == Relation::Same {
+                    // 装的时候下面多了进度条：只留还用得着的，不然德语里按钮会被挤下去，鼠标点空
+                    if ready && self.relation == Relation::Same {
                         bullet(
                             ui,
                             &t!("将会重新写入所有程序文件，可以修复缺失或损坏的文件。"),
                         );
                     }
                     bullet(ui, &t!("原有的设置、下载的文件和日志将会保留。"));
-                } else if !self.place.note.is_empty() {
+                } else if ready && !self.place.note.is_empty() {
                     bullet(ui, &self.place.note);
                 }
             }

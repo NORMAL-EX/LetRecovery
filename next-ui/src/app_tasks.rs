@@ -7,7 +7,7 @@
 //! - 又打开一次软件，会把原来的窗口提到最前面，藏着、最小化都一样（[`listen`]）；
 //! - 都成功时小窗口过几秒自己收走；有失败的一直留着，可以重试。
 use super::*;
-use crate::controls_ext::{icon_sized, quiet_button, quiet_button_small};
+use crate::controls_ext::{icon_sized, quiet_button, quiet_button_small, text_link};
 use crate::item_icon::{Face, ItemIcon};
 use crate::jobs::JobHandle;
 use fluent::app::draw;
@@ -584,10 +584,10 @@ fn image_row(ui: &mut Ui, v: &DlView, act: &mut Option<Act>) {
                 result(ui, Mark::Good, &t!("下载完成"));
                 ui.row_gap(12.0, |ui| {
                     let Some(path) = &v.path else { return };
-                    if install::is_image(path) && ui.link(&t!("安装此镜像")).clicked() {
+                    if install::is_image(path) && text_link(ui, &t!("安装此镜像")) {
                         chosen.set(Some(Act::UseImage(path.clone())));
                     }
-                    if ui.link(&t!("打开文件夹")).clicked() {
+                    if text_link(ui, &t!("打开文件夹")) {
                         chosen.set(Some(Act::Reveal(path.clone())));
                     }
                 });

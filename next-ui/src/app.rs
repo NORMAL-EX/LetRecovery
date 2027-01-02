@@ -1742,7 +1742,8 @@ fn about(ui: &mut Ui, s: &mut S) {
             }
         });
     })
-    .description(&t!("界面库、图标与渲染组件"));
+    .description(&t!("界面库、图标与渲染组件"))
+    .icon('\u{E74C}');
     s.about_third_open = open3;
     // 版权说明逐行按当前语言显示（后端给的是原文）
     let copyright: Vec<String> = s.cfg.copyright.lines().map(i18n::tr).collect();

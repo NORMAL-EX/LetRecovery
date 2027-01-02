@@ -1,7 +1,7 @@
 // LetRecovery © 2026-present LetRecovery Team (Cloud-PE Dev.)。许可证：Apache 2.0 加附加条款，见 LICENSE。
 //! 主窗口之外的小窗口（新界面）：启动前的提示（定制版说明、无法启动的原因）与使用密码。
 //! 窗口宽度固定，高度正好放下内容（`fluent::app::run_fit`），不留空白。建不起来时返回“没显示”，由调用方改用系统消息框。
-use crate::controls_ext::icon_sized;
+use crate::controls_ext::{icon_sized, text_link};
 use crate::i18n::tr;
 use crate::t;
 use fluent::prelude::*;
@@ -63,7 +63,7 @@ pub fn crash_view(ui: &mut Ui, record: &str) -> Option<CrashAnswer> {
         ui.column_gap(8.0, |ui| {
             ui.subtitle(&t!("LetRecovery 意外退出"));
             ui.text(&text);
-            if !record.is_empty() && ui.link(&middle(record, 52)).clicked() {
+            if !record.is_empty() && text_link(ui, &middle(record, 52)) {
                 answer = Some(CrashAnswer::Show);
             }
         });

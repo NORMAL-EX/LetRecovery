@@ -155,7 +155,7 @@ pub struct Root {
     pub(crate) fits: bool,
     pub(crate) fit_h: f32,
     /// 小窗口（run_fit）第一次排版好以后，焦点放在第一个能操作的控件上：密码窗口打开就能输入，提示窗口按回车就关
-    first_focus: bool,
+    pub(crate) first_focus: bool,
     last_dark: bool,
     /// 上一帧结束时还有动画在进行（保证动画结束后再画一帧终态）
     anim_tail: bool,
